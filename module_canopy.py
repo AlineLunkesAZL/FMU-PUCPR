@@ -2034,25 +2034,40 @@ _CINFO[1, 5], _CINFO[2, 5], _CINFO[3, 5], _CINFO[4, 5], _CINFO[5, 5], _CINFO[6, 
     30.0, 0.45, 0.466666667, 0.083333333, 0.4, 0.5, 0.1)             # mista               (vegh_type 18, vind 5)
 
 
-def _read_veg_table_row(file_unit, target_vid):
-    """
-    TODO: leitura de arquivo externo — no Fortran, `read(file_unit,*,iostat=io)
-    vid,srmax,srmin,cmax,cmin,rl,laimax,laimin,ddmax,sai,ar,br,emissmin,
-    emissmax,folamin,folamax,heigmin,heigmax`, repetida linha a linha até
-    encontrar `vid == target_vid` ou chegar ao fim do arquivo.
+# linhas de cabecalho de cada tabela de vegetacao, as mesmas que
+# `module_lowveg.veg_propl` descarta (36 na unidade 31, 45 na 32, 31 na 33)
+_VEG_TABLE_HEADER = {31: 36, 32: 45, 33: 31}
 
-    As unidades 31 (tabela padrão), 32 (Modis-NOAH) e 33 (UMD) são abertas
-    fora de module_canopy.F90 (provavelmente em fasst_main.F90 ou
-    fasst_driver.F90, ainda não traduzidos). Quando essa parte for
-    implementada, esta função deve devolver uma tupla de 17 valores
-    (srmax,srmin,cmax,cmin,rl,laimax,laimin,ddmax,sai,ar,br,emissmin,
-    emissmax,folamin,folamax,heigmin,heigmax) — ou None se target_vid não
-    for encontrado até o fim do arquivo (equivalente a io == -1 no Fortran).
+
+def _read_veg_table_row(state, file_unit, target_vid):
+    """Le a linha do tipo `target_vid` na tabela de vegetacao `file_unit`.
+
+    No Fortran: `read(file_unit,*,iostat=io) vid,srmax,srmin,cmax,cmin,rl,
+    laimax,laimin,ddmax,sai,ar,br,emissmin,emissmax,folamin,folamax,heigmin,
+    heigmax`, repetida ate `vid == target_vid` ou fim de arquivo.
+
+    Os arquivos (unidades 31, 32 e 33) sao os que o driver abre em
+    `state.unit31`/`unit32`/`unit33`. Devolve a tupla de 17 valores
+    (srmax ... heigmax) ou None se `target_vid` nao aparece (io == -1).
+    O arquivo e rebobinado ao sair, como o `rewind` que o Fortran faz.
     """
-    raise NotImplementedError(
-        "leitura das tabelas de propriedades de vegetação (units 31/32/33) "
-        "ainda não foi traduzida — arquivos abertos fora de module_canopy.F90"
-    )
+    unidade = getattr(state, "unit%d" % file_unit)
+    unidade.seek(0)
+    for _ in range(_VEG_TABLE_HEADER[file_unit]):
+        unidade.readline()
+    achado = None
+    while True:
+        linha = unidade.readline()
+        if linha == "":
+            break
+        partes = linha.split()
+        if len(partes) < 18:
+            continue
+        if int(float(partes[0])) == target_vid:
+            achado = tuple(float(x) for x in partes[1:18])
+            break
+    unidade.seek(0)
+    return achado
 
 
 # ---------------------------------------------------------------------------
@@ -2103,7 +2118,7 @@ def veg_proph(state: FasstState, biome_source, new_vt, veg_type):
             state.laif[i] = 0.0
 
     # ---- tabela padrão (unit 31) -------------------------------------------
-    row = _read_veg_table_row(31, veg_type)
+    row = _read_veg_table_row(state, 31, veg_type)
     if row is not None:
         (srmax, srmin, cmax, cmin, rl, laimax, laimin, ddmax, sai, ar, br,
          emissmin, emissmax, folamin, folamax, heigmin, heigmax) = row
@@ -2138,7 +2153,7 @@ def veg_proph(state: FasstState, biome_source, new_vt, veg_type):
 
         if fid is not None:
             newveg_prp = np.zeros((ntypes + 1, 18))
-            row = _read_veg_table_row(fid, new_vt)
+            row = _read_veg_table_row(state, fid, new_vt)
             if row is not None:
                 (srmax, srmin, cmax, cmin, rl, laimax, laimin, ddmax, sai, ar, br,
                  emissmin, emissmax, folamin, folamax, heigmin, heigmax) = row
