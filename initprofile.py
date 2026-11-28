@@ -549,7 +549,8 @@ def initprofile(
 
         nnodesi, state.nz = sort(icount, nz1)
 
-    # add more nodes if total thickness < 1m (initprofile.F90, linhas 535-570)
+    # add more nodes if total thickness < MINDEPTH (2 m; totthick ja foi forcada a MINDEPTH acima)
+    # (initprofile.F90, linhas 535-570)
     if state.nz[nnodesi] - totthick < 0.0:
         delzz = min(0.3, 2.0 * (state.nz[nnodesi] - state.nz[nnodesi - 1]))
         rnnodes = (totthick - state.nz[nnodesi]) / delzz
