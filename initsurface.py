@@ -44,9 +44,8 @@ leitura de arquivo (units 31/32/33) nao seguem a mesma convencao entre
 si. Aqui, isso fica exposto via um stub local (`_read_table_lines`),
 usado na chamada de `veg_propl` -- ver "Dependencias externas".
 
-`read_old_data` nao tem implementacao conhecida -- e um stub de modulo
-(levanta `NotImplementedError`), no mesmo padrao de `_read_veg_table_row`
-em `module_canopy.py`. `met_date`, `missing_met`, `upr_case` e
+`read_old_data` e real, importada de `fasst.read_old_data` (leitura do
+hot-start na unidade 11, `state.unit11`). `met_date`, `missing_met`, `upr_case` e
 `get_user_soil_params` sao reais, importadas de `fasst.functions`/
 `fasst.missing_met`/`fasst.us_soil_tools`. `get_user_soil_params` nao usa
 `state`: recebe o arquivo da unidade 90 (`state.unit90`) e o nome do solo,
@@ -95,8 +94,7 @@ initsurface, mesmo eles sendo "so entrada" na assinatura Fortran local.
 
 Dependencias externas
 -----------------------
-Nenhuma implementada por suposicao: `read_old_data` e um stub local
-(levanta `NotImplementedError`); `met_date`, `missing_met`, `upr_case` e
+Nenhuma implementada por suposicao: `read_old_data`, `met_date`, `missing_met`, `upr_case` e
 `get_user_soil_params` sao reais (`fasst.functions`/`fasst.missing_met`/
 `fasst.us_soil_tools`); `veg_propl`/`veg_proph` sao as funcoes reais (em
 `module_lowveg.py`/`module_canopy.py`).
@@ -143,6 +141,7 @@ from .indices import MetCol
 from .state import FasstState
 from .functions import met_date
 from .missing_met import missing_met
+from .read_old_data import read_old_data
 from .us_soil_tools import get_user_soil_params, upr_case
 from .module_lowveg import veg_propl
 from .module_canopy import veg_proph
@@ -170,26 +169,23 @@ def _anint(x, p=0):
     return ai * (10.0**-p)
 
 
-# ---------------------------------------------------------------------------
-# Dependencias externas ainda sem implementacao conhecida (ver docstring)
-# ---------------------------------------------------------------------------
-def read_old_data(d1i, mpos, wstart, sdensi, phie, timeo):
-    """TODO: funcao externa -- recupera sdensi/phie/timeo de uma execucao anterior (multi-run)."""
-    raise NotImplementedError("read_old_data ainda nao foi traduzida (funcao externa)")
-
-
 def _read_table_lines(unit):
+    """Linhas da tabela de propriedades de vegetacao (unidade 31).
+
+    `unit` e o objeto de arquivo JA ABERTO (`state.unit31`, aberto pelo
+    driver ou por `FasstStep.__init__`). Devolve todas as linhas, sem o
+    fim de linha, e deixa o arquivo rebobinado -- `veg_propl` descarta as 36
+    linhas de cabecalho por conta propria.
     """
-    TODO: leitura do arquivo de propriedades de vegetacao (units 31/32/33),
-    ja aberto em algum lugar nao identificado (fasst_main.F90?). Deveria
-    devolver a lista de linhas do arquivo (para `veg_propl`) -- ver nota
-    de inconsistencia com `veg_proph`/`_read_veg_table_row`, em
-    "Reconciliação com a arquitetura real" no docstring do módulo.
-    """
-    raise NotImplementedError(
-        f"leitura do arquivo de propriedades de vegetacao (unit {unit}) "
-        "ainda nao foi traduzida"
-    )
+    unit.seek(0)
+    linhas = []
+    while True:
+        linha = unit.readline()
+        if linha == "":
+            break
+        linhas.append(linha.rstrip("\n").rstrip("\r"))
+    unit.seek(0)
+    return linhas
 
 
 def initsurface(state: FasstState, nt0, nm0, nprint, sprint, sname, ttest, mtest,
@@ -234,7 +230,7 @@ def initsurface(state: FasstState, nt0, nm0, nprint, sprint, sname, ttest, mtest
         d1i = 1
         wstart = max(state.moverlapr, state.istart)
         timeo = [[0.0] * 5 for _ in range(MOVERLAP + 1)]
-        sdensi, phie = read_old_data(d1i, state.mpos, wstart, sdensi, phie, timeo)
+        sdensi, phie = read_old_data(state, d1i, state.mpos, wstart, sdensi, phie, timeo)
 
         for i in range(1, MAXCOL + 1):
             met1[i] = state.met[state.istart - 1][i]
@@ -267,7 +263,7 @@ def initsurface(state: FasstState, nt0, nm0, nprint, sprint, sname, ttest, mtest
 
         if state.vegl_type != 0:
             veg_propl(state, state.biome_source, state.new_vtl, state.vegl_type,
-                      _read_table_lines(31))
+                      _read_table_lines(state.unit31))
         if state.vegh_type != 0:
             veg_proph(state, state.biome_source, state.new_vth, state.vegh_type)
 
@@ -356,7 +352,7 @@ def initsurface(state: FasstState, nt0, nm0, nprint, sprint, sname, ttest, mtest
 
         if state.veg_flagl == 1:
             veg_propl(state, state.biome_source, state.new_vtl, state.vegl_type,
-                      _read_table_lines(31))
+                      _read_table_lines(state.unit31))
         if state.veg_flagh == 1:
             veg_proph(state, state.biome_source, state.new_vth, state.vegh_type)
 
