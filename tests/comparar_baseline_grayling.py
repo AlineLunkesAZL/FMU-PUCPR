@@ -1,53 +1,65 @@
-"""Teste de comparacao: FASST via adaptador da FMU x baseline do Grayling (issue #2).
+"""Testes contra a baseline do Grayling (casos A e B, 648 h).
 
-Roda `FasstAdaptador.passo` hora a hora com `tests/inputs/grayling/grayling_1992.met`
-(casos A e B), grava a saida com os nomes de coluna dos CSVs de `tests/reference/` e compara
-com eles (tolerancia absoluta 0,01, a do `comparar_com_fortran.py`).
-
-    python -B tests/comparar_baseline_grayling.py              # o teste
+    python -B tests/comparar_baseline_grayling.py              # adaptador da FMU x baseline
+    python -B tests/comparar_baseline_grayling.py --passo      # FasstStep x baseline (dividido = inteiro)
     python -B tests/comparar_baseline_grayling.py --controle   # baseline x baseline (deve passar)
 
+A baseline (`tests/reference/`) e a saida do `fasst_driver.main`, o FASST inteiro.
+
+- `--passo`: a `FasstStep` (FASST dividido em `__init__` + `step()`) recebe o `.met` completo,
+  registro a registro. Compara todas as colunas que ela devolve com o mesmo nome da baseline,
+  na precisao impressa (meia unidade da ultima casa gravada).
+- padrao: `FasstAdaptador.passo` recebe so as entradas da FMU, em SI (o adaptador calcula a
+  data e o zenite). Compara as colunas do `MAPA`, tambem na precisao impressa.
+
 Sai com codigo 1 se algum caso diverge, apontando o primeiro instante e a primeira coluna.
-Com o modelo provisorio (`ModeloSubstituto`) o teste FALHA de proposito; passa a valer de
-verdade quando o adaptador chamar a `FasstPasso` (issue #3).
 
 Convencoes:
 - passo k usa a linha k do .met (meteorologia do FIM do passo, como o FASST); nao ha
   deslocamento de serie, que so existe nos testes com fmpy.
-- contorno="fasst_original": fundo com 0,15 W/m2 + lencol freatico. T_laje nao e usado
-  nesse contorno; vai um valor finito qualquer.
+- contorno="fasst_original": fundo com 0,15 W/m2 + lencol freatico.
 - saidas gravadas em tests/saida/ (fora do git).
 """
 import csv
-import math
+import datetime
 import os
 import sys
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, RAIZ)
 
+from fasst.fasst_step import FasstParameters, FasstStep, LowVegetation, SoilLayer  # noqa: E402
 from fasst_adaptador import FasstAdaptador  # noqa: E402
 
-TOL = 0.01
 DT = 3600.0
-T_LAJE = 295.15  # [K] ignorado com contorno="fasst_original"
-MET = os.path.join(RAIZ, "tests", "inputs", "grayling", "grayling_1992.met")
+ENTRADAS = os.path.join(RAIZ, "tests", "inputs", "grayling")
+MET = os.path.join(ENTRADAS, "grayling_1992.met")
 REF = os.path.join(RAIZ, "tests", "reference")
 SAIDA = os.path.join(RAIZ, "tests", "saida")
 TEMPO = ["time_s", "Year", "JD", "Hr", "M"]
+INICIO = datetime.datetime(1992, 1, 1) + datetime.timedelta(days=259 - 1)  # 1o registro do .met
 
-# saida do adaptador -> coluna da baseline, por arquivo. PROVISORIO ate os Anexos A e B.
+# saida do adaptador -> coluna da baseline, por arquivo (docs/anexos-variaveis.md).
 # Sinal do flx: positivo = para a superficie, logo LHeat = -LE (LE > 0 = evaporacao).
 MAPA = {
     "fst": {"Grtemp": lambda s: s["T_sub"], "Grmoistv": lambda s: s["theta"]},
     "flx": {"LHeat": lambda s: -s["LE"]},
     "vgt": {"LVegTmp": lambda s: s["T_folha"]},
 }
-# parametros provisorios do ModeloSubstituto; a FasstPasso le os do fassti.inp de cada caso
-CASOS = {
-    "A": dict(params=dict(LAI=0.0, h_sub=2.0, theta0=0.12, T0=291.45), arquivos=["fst", "flx"]),
-    "B": dict(params=dict(LAI=2.0, h_sub=2.0, theta0=0.12, T0=291.45), arquivos=["fst", "flx", "vgt"]),
-}
+CASOS = {"A": dict(vegl_type=0, arquivos=["fst", "flx"]),
+         "B": dict(vegl_type=2, arquivos=["fst", "flx", "vgt"])}
+
+
+def parametros(caso):
+    """fassti.inp do caso + cabecalho do .met, como o driver le."""
+    return FasstParameters(
+        lat=44.7, lon=-84.64, elev=351.8, timeoffset=-4.0, timstep=1.0, iheight=2.0,
+        mflag=9999.0,                                    # cabecalho do .met
+        mgap=2, gwl=-1.0, frozen=100, mstflag=1, vitd_index=1,
+        layers=[SoilLayer(6, 2.0)],                      # SP, 2 m
+        low_veg=LowVegetation(CASOS[caso]["vegl_type"]),  # 999 no fassti.inp = None aqui
+        tables_dir=ENTRADAS,
+        max_steps=979, open_ended=False)                 # iend do driver = registros do .met
 
 
 def ler_csv(caminho):
@@ -65,38 +77,65 @@ def ler_met(caminho):
         return [dict(zip(nomes, map(float, l.split()))) for l in f if l.strip()]
 
 
+def registro(m):
+    """Linha do .met -> registro da FasstStep (as 32 colunas que o driver le)."""
+    return {k.upper(): v for k, v in list(m.items())[:32]}
+
+
 def entradas(m):
     """Linha do .met -> argumentos do adaptador em SI."""
-    for k in ("tmp", "rh", "ws", "prec", "tsol", "ir"):
+    for k in ("ap", "tmp", "rh", "ws", "prec", "tsol", "ir"):
         if m[k] == 9999.0:
             raise ValueError(f"{k} ausente (9999) em JD {m['doy']:.0f} {m['hr']:.0f}h")
     return dict(T_ar=m["tmp"] + 273.15, UR=m["rh"] / 100.0, G_sol=m["tsol"], L_ceu=m["ir"],
-                vento=m["ws"], chuva=m["prec"] / DT, T_laje=T_LAJE)  # chuva: mm/passo -> kg/m2s
+                vento=m["ws"], chuva=m["prec"] / DT,      # chuva: mm/passo -> kg/m2s
+                p_atm=m["ap"] * 100.0)                    # mbar -> Pa
 
 
-def rodar_adaptador(caso, tempos):
-    """Devolve {arquivo: [linhas]} com as colunas de tempo + as colunas mapeadas."""
+def rodar(caso, tempos, modo):
+    """Devolve {arquivo: (cabecalho, linhas)} com as colunas de tempo + as comparadas."""
     met = ler_met(MET)
-    a = FasstAdaptador(**CASOS[caso]["params"], contorno="fasst_original")
-    saida = {arq: [] for arq in CASOS[caso]["arquivos"]}
+    refs = {arq: ler_csv(os.path.join(REF, f"2026-11-12-grayling-{caso}-{arq}.csv"))[0]
+            for arq in CASOS[caso]["arquivos"]}
+    if modo == "passo":
+        m = FasstStep(parametros(caso), registro(met[0]))
+        cols = {arq: [c for c in cab if c in FasstStep.OUTPUTS] for arq, cab in refs.items()}
+        extrai = {arq: [lambda s, c=c: s[c] for c in cs] for arq, cs in cols.items()}
+    else:
+        m = FasstAdaptador(parametros(caso), INICIO, contorno="fasst_original")
+        cols = {arq: list(MAPA[arq]) for arq in refs}
+        extrai = {arq: list(MAPA[arq].values()) for arq in refs}
+    saida = {arq: [] for arq in refs}
     for k, t in enumerate(tempos):
-        m = met[k]
-        if (int(m["doy"]), int(m["hr"])) != (int(t[2]), int(t[3])):
-            raise AssertionError(f"met e baseline desalinhados na linha {k}: {m['doy']} {m['hr']} x {t[2]} {t[3]}")
-        s = a.passo(DT, **entradas(m))
+        if (int(met[k]["doy"]), int(met[k]["hr"])) != (int(t[2]), int(t[3])):
+            raise AssertionError(f"met e baseline desalinhados na linha {k}")
+        if modo == "passo":
+            s = m.step(None if k == 0 else registro(met[k]))
+        else:
+            s = m.passo(DT, **entradas(met[k]))
+        if [s["Year"], s["JD"], s["Hr"], s["M"]] != [int(x) for x in t[1:5]]:
+            raise AssertionError(f"data errada na linha {k}: {s['Year']} {s['JD']} {s['Hr']} {s['M']}")
         for arq in saida:
-            saida[arq].append(list(t) + [f(s) for f in MAPA[arq].values()])
+            saida[arq].append(list(t) + [f(s) for f in extrai[arq]])
     os.makedirs(SAIDA, exist_ok=True)
     for arq, linhas in saida.items():
-        with open(os.path.join(SAIDA, f"grayling-{caso}-{arq}.csv"), "w", newline="") as f:
+        with open(os.path.join(SAIDA, f"grayling-{caso}-{arq}-{modo}.csv"), "w", newline="") as f:
             w = csv.writer(f)
-            w.writerow(TEMPO + list(MAPA[arq]))
+            w.writerow(TEMPO + cols[arq])
             w.writerows(linhas)
-    return {arq: (TEMPO + list(MAPA[arq]), linhas) for arq, linhas in saida.items()}
+    return {arq: (TEMPO + cols[arq], linhas) for arq, linhas in saida.items()}
+
+
+def meia_casa(s):
+    """Meia unidade da ultima casa impressa: '291.09' -> 0.005, '-0.1280E-03' -> 5e-8."""
+    mant, _, exp = s.upper().partition("E")
+    casas = len(mant.split(".")[1]) if "." in mant else 0
+    return 0.5 * 10.0 ** (int(exp or 0) - casas) * (1 + 1e-9)
 
 
 def primeira_divergencia(ref, obtido):
-    """(linha, coluna, esperado, obtido) da 1a divergencia > TOL, por instante e ordem de coluna."""
+    """(linha, coluna, esperado, obtido) da 1a divergencia alem da precisao impressa na
+    baseline, por instante e ordem de coluna."""
     cab_r, lin_r = ref
     cab_o, lin_o = obtido
     cols = [c for c in cab_r if c in cab_o and c not in TEMPO]
@@ -111,28 +150,30 @@ def primeira_divergencia(ref, obtido):
                 if r[i] != o[j]:
                     return (k, c, r[i], o[j])
                 continue
-            if not abs(esp - obt) <= TOL:  # NaN/inf contam como divergencia
+            if not abs(esp - obt) <= meia_casa(r[i]):  # NaN/inf divergem
                 return (k, c, esp, obt)
     return None
 
 
-def main(controle=False):
+def main(modo):
     falhou = False
     for caso in CASOS:
         refs = {arq: ler_csv(os.path.join(REF, f"2026-11-12-grayling-{caso}-{arq}.csv"))
                 for arq in CASOS[caso]["arquivos"]}
         tempos = [l[:5] for l in refs["fst"][1]]
-        obtidos = refs if controle else rodar_adaptador(caso, tempos)
+        obtidos = refs if modo == "controle" else rodar(caso, tempos, modo)
         divs = {arq: primeira_divergencia(refs[arq], obtidos[arq]) for arq in refs}
         divs = {a: d for a, d in divs.items() if d}
+        cols = sum(len([c for c in obtidos[a][0] if c not in TEMPO]) for a in refs)
         if not divs:
-            print(f"caso {caso}: IGUAL A BASELINE ({', '.join(refs)}; tol {TOL})")
+            print(f"caso {caso} ({modo}): IGUAL A BASELINE ({cols} colunas em {', '.join(refs)}; "
+                  "na precisao impressa)")
             continue
         falhou = True
         arq, (k, col, esp, obt) = min(divs.items(), key=lambda x: x[1][0])
         t = refs[arq][1][k] if k < len(refs[arq][1]) else ["?"] * 5
-        print(f"caso {caso}: DIVERGE em {arq}.{col}, linha {k} (time_s {t[0]}, dia {t[2]} {t[3]}h): "
-              f"esperado {esp}, obtido {obt}, dif {abs(esp - obt) if isinstance(esp, float) else '-'}")
+        print(f"caso {caso} ({modo}): DIVERGE em {arq}.{col}, linha {k} (time_s {t[0]}, dia {t[2]} "
+              f"{t[3]}h): esperado {esp}, obtido {obt}, dif {abs(esp - obt) if isinstance(esp, float) else '-'}")
         for a, (k2, c2, _, _) in divs.items():
             if a != arq:
                 print(f"         tambem diverge em {a}.{c2} a partir da linha {k2}")
@@ -140,4 +181,5 @@ def main(controle=False):
 
 
 if __name__ == "__main__":
-    sys.exit(main(controle="--controle" in sys.argv))
+    sys.exit(main("controle" if "--controle" in sys.argv else
+                  "passo" if "--passo" in sys.argv else "adaptador"))

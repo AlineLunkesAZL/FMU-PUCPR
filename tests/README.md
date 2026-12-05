@@ -1,31 +1,37 @@
 # Testes
 
-## Comparação contra a baseline do Grayling (issue #2)
-
-Da raiz do repositório:
+Todos rodam da raiz do repositório, com os casos A (solo nu) e B (grama) do Grayling, nas
+648 h da baseline (`reference/`, a saída do `fasst_driver.main`: o FASST inteiro).
 
 ```
-python -B tests/comparar_baseline_grayling.py
+python -B tests/comparar_baseline_grayling.py --controle   # comparador: baseline x baseline
+python -B tests/comparar_baseline_grayling.py --passo      # FASST dividido = FASST inteiro
+python -B tests/comparar_baseline_grayling.py              # adaptador da FMU x baseline
+python -B tests/rodar_fmu.py GreenRoofFMU.fmu              # FMU x adaptador em Python
 ```
 
-O script roda `FasstAdaptador.passo` (`fasst_adaptador.py`) hora a hora com
-`inputs/grayling/grayling_1992.met`, nos casos A (solo nu) e B (grama), durante as 648 h da
-baseline. A saída vai para `tests/saida/grayling-<caso>-<fst|flx|vgt>.csv`, com os nomes de
-coluna de `reference/`, e é comparada com a baseline com tolerância absoluta de 0,01. Se algum
-caso diverge, o script sai com código 1 e mostra o primeiro instante e a primeira coluna que
-divergem.
-
-`--controle` compara a baseline com ela mesma, em todas as colunas, e tem que passar. Serve
-para conferir o comparador.
-
-O GitHub Actions roda os dois comandos a cada push e PR
+Cada caso leva alguns minutos. Se algum caso diverge, o script sai com código 1 e mostra o
+primeiro instante e a primeira coluna que divergem. As saídas vão para
+`tests/saida/grayling-<caso>-<fst|flx|vgt>-<modo>.csv`, com os nomes de coluna de `reference/`.
+O GitHub Actions roda os três primeiros a cada push e PR
 (`.github/workflows/comparacao-baseline.yml`).
 
-**Estado atual.** O adaptador ainda usa o `ModeloSubstituto`, então o teste falha de
-propósito logo na linha 0. Ele passa a valer quando o adaptador chamar a `FasstPasso`
-(issue #3).
+## `--passo`: FASST dividido = FASST inteiro
 
-Colunas comparadas hoje (lista completa em `docs/anexos-variaveis.md`, Anexos A e B):
+A `FasstStep` (`fasst/fasst_step.py`: `__init__` + `step()`) recebe o `.met` registro a
+registro, com as 32 colunas que o driver lê, e os parâmetros do `fassti.inp` de cada caso
+(`parametros()` no script). Compara todas as colunas que ela devolve e que têm o mesmo nome na
+baseline, na precisão impressa: a diferença tem que ser no máximo meia unidade da última casa
+gravada. Também confere a data (`Year`, `JD`, `Hr`, `M`) de cada linha.
+
+`max_steps=979` (os registros do `.met`) e `open_ended=False` reproduzem o `iend` do driver.
+
+## Padrão: adaptador da FMU x baseline
+
+`FasstAdaptador.passo` (`fasst_adaptador.py`) recebe só as entradas da FMU, em SI, e
+calcula a data e o ângulo zenital por conta própria. Também compara na precisão impressa: a
+maior diferença nas 648 h é 0,004997 em `Grtemp` (baseline com 2 casas), apesar de o zênite
+do `sol_zen` diferir até 0,72° do `.met`.
 
 | saída do adaptador | coluna da baseline | casos |
 |---|---|---|
@@ -34,8 +40,18 @@ Colunas comparadas hoje (lista completa em `docs/anexos-variaveis.md`, Anexos A 
 | `-LE` [W/m²] | `flx.LHeat` (positivo = para a superfície) | A, B |
 | `T_folha` [K] | `vgt.LVegTmp` | B (em A vale 9999, sem vegetação) |
 
-`q_laje` e `escoamento` não têm coluna na baseline, e `grd` (perfil por nó) não é comparado.
-
 Entradas (`.met` → adaptador): `tmp` °C → `T_ar` K; `rh` % → `UR` (0 a 1); `tsol` → `G_sol`;
-`ir` → `L_ceu`; `ws` → `vento`; `prec` mm/passo ÷ 3600 → `chuva` kg/(m²·s). O passo k usa
-a linha k do `.met`, que é a meteorologia do fim do passo, sem deslocar a série.
+`ir` → `L_ceu`; `ws` → `vento`; `prec` mm/passo ÷ 3600 → `chuva` kg/(m²·s); `ap` mbar × 100 →
+`p_atm` Pa. O passo k usa a linha k do `.met`, que é a meteorologia do fim do passo, sem
+deslocar a série. Lista completa em `docs/anexos-variaveis.md`.
+
+## `rodar_fmu.py`: FMU x Python e x baseline
+
+Precisa de `pip install pythonfmu fmpy` (testado com pythonfmu 0.7.0 e fmpy 0.3.31) e da FMU
+gerada (`build.bat` ou `build.sh` na raiz). O script valida o `modelDescription.xml`, roda a
+FMU no caso B com o fmpy fazendo o papel do DOMUS e compara com o adaptador em Python puro:
+a diferença tem que ser 0. Depois compara a FMU com a baseline, na precisão impressa.
+
+O mestre seta, antes de `doStep(t, dt)`, as entradas do fim do passo (registro de `t + dt`).
+Antes de `exitInitializationMode`, seta as de `t0`. O passo de comunicação tem que ser igual
+ao parâmetro `dt_passo`.

@@ -10,4 +10,5 @@ jobs:
           python-version: "3.14"
       - run: pip install -r requirements.txt
       - run: python -B tests/comparar_baseline_grayling.py --controle
+      - run: python -B tests/comparar_baseline_grayling.py --passo
       - run: python -B tests/comparar_baseline_grayling.py
