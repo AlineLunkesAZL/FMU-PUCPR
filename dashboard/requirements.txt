@@ -1,0 +1,8 @@
+# Painel de demonstracao do FASST-Python. Python 3.14.
+# numpy fixado na versao da baseline validada contra o Fortran (requirements.txt da raiz).
+numpy==2.5.2
+streamlit==1.68.0
+plotly==7.2.0
+pandas==3.1.2
+fmpy==0.3.32
+pytest==9.2.0
