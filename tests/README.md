@@ -13,14 +13,28 @@ as 648 h. Caso B: 199 h, até 23/09/1992 6 h (o primeiro gelo é às 7 h).
 python -B tests/comparar_baseline_grayling.py --controle   # comparador: baseline x baseline
 python -B tests/comparar_baseline_grayling.py --passo      # FASST dividido = FASST inteiro
 python -B tests/comparar_baseline_grayling.py              # adaptador da FMU x baseline
+python -B tests/testar_congelamento_grayling.py            # congelamento de 23 e 24/09 (caso B)
 python -B tests/rodar_fmu.py GreenRoofFMU.fmu              # FMU x adaptador em Python
 ```
 
 Cada caso leva alguns minutos. Se algum caso diverge, o script sai com código 1 e mostra o
 primeiro instante e a primeira coluna que divergem. As saídas vão para
 `tests/saida/grayling-<caso>-<fst|flx|vgt>-<modo>.csv`, com os nomes de coluna de `reference/`.
-O GitHub Actions roda os três primeiros a cada push e PR
+O GitHub Actions roda os quatro primeiros a cada push e PR
 (`.github/workflows/comparacao-baseline.yml`).
+
+## `testar_congelamento_grayling.py`: 23 e 24/09
+
+Roda o adaptador no caso B por 240 h (15/09 0 h a 24/09 23 h) com o limite de iterações do
+Newton (`fasst.new_profile._MAXITER`) em 10, 20 e 50. Os critérios:
+- o mínimo da superfície em 23 e em 24/09 varia no máximo 0,1 °C entre os três limites;
+- a superfície só fica abaixo de 0 °C com o ar abaixo de 0 °C;
+- abaixo de 0,5 °C, ela não muda de uma hora para a outra mais que o ar + 1 °C;
+- `theta` fica entre 0 e a porosidade (0,375).
+
+Com o sinal antigo do calor latente, o teste falha em seis pontos: 23/09 ia a −4,19 / −3,24 / −7,40 °C e
+24/09 a −1,32 °C com o ar a +0,8 °C. Com o sinal corrigido, os mínimos são −0,40 / −0,36 /
+−0,36 °C e +0,92 / +0,98 / +0,98 °C.
 
 ## `--passo`: FASST dividido = FASST inteiro
 
