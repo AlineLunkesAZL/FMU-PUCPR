@@ -155,8 +155,25 @@ def caso_oficial_em_cache(caso: str, horas: int = PERIODOS["janela"]) -> bool:
     return (cfg.DIR_CACHE / _chave(tipo="oficial", caso=caso, horas=horas) / "meta.json").exists()
 
 
-def referencia_fortran(caso: str, tipo: str) -> pd.DataFrame:
+def _ler_ref(caso: str, tipo: str) -> pd.DataFrame:
     return parsers.ler_csv_referencia(cfg.DIR_ENTRADAS / cfg.CASOS_OFICIAIS[caso] / f"ref_{tipo}.csv")
+
+
+@lru_cache(maxsize=None)
+def primeiro_gelo(caso: str):
+    """Instante do 1o gelo em algum no do ref_grd.csv (None se o caso nao congela, como o A).
+    Dali em diante o Fortran diverge do Python de proposito: tem o sinal trocado do calor
+    latente de congelamento, corrigido em fasst/soil_tmp.py. Mesmo corte de
+    tests/comparar_baseline_grayling.py."""
+    grd = _ler_ref(caso, "grd")
+    gelo = grd.loc[grd["Ice"] > 0, "instante"]
+    return gelo.min() if len(gelo) else None
+
+
+def referencia_fortran(caso: str, tipo: str) -> pd.DataFrame:
+    """ref_*.csv do Fortran, so com os instantes antes do 1o gelo do caso."""
+    ref, gelo = _ler_ref(caso, tipo), primeiro_gelo(caso)
+    return ref if gelo is None else ref[ref["instante"] < gelo]
 
 
 # --------------------------------------------------------------------- FMU (FMPy)
