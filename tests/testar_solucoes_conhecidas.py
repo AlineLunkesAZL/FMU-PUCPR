@@ -70,9 +70,9 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    e o desvio em relação ao ar acima depende da origem da escala. FALHA ESPERADA: com o ar a
    0 °C o desvio é 0; a 20 °C, de dia, é de −2,1 K (Etapa 6).
 14. Transmissão difusa do dossel. Sem colisão, a transmissão difusa de um dossel de folhas
-   esféricas é a de Beer-Lambert, 2∫exp(−G·ΣΩ(LAI+SAI)/μ)·μ dμ, com G = 0,5. FALHA ESPERADA: o
-   modelo dá 4 vezes mais (0,32 contra 0,076), pelo caso 11 e pelo teto t1 <= 1 da espessura
-   óptica de cada camada (module_canopy.py:725), que hoje não aparece porque G está baixo (Etapa 6).
+   esféricas é a de Beer-Lambert, 2∫exp(−G·ΣΩ(LAI+SAI)/μ)·μ dμ, com G = 0,5. O modelo dava 4 vezes
+   mais (0,32 contra 0,076), pelo caso 11 e pelo teto t1 <= 1 da espessura óptica de cada camada
+   (gap_prob), que não aparecia porque G estava baixo (Etapa 6). Corrigidos os dois: passa.
 15 a 17. Casos-limite do dossel, 24 h, no nó de cima do solo, com folga de 0,5 K. Mudam a tabela
    de vegetação (veg_prp) depois de veg_proph. A mista é empilhada (Etapa 1: o dossel por cima
    da rasteira, e a fração do dossel, sigfh, não entra na radiação), então:
@@ -503,7 +503,7 @@ TESTES = [("1 erfc", teste_erfc, False), ("2 linear", teste_linear, True), ("3 S
           ("11 G das folhas esféricas", teste_g_esferica, True),
           ("12 conservação da radiação no dossel", teste_conservacao_radiacao_dossel, False),
           ("13 ar no dossel", teste_ar_no_dossel, False),
-          ("14 Beer-Lambert da difusa", teste_beer_lambert_difusa, False),
+          ("14 Beer-Lambert da difusa", teste_beer_lambert_difusa, True),
           ("15 limite LAI → 0", teste_limite_lai0, False),
           ("16 limite fração de alta 0", teste_limite_fracao0, False),
           ("17 limite fração de alta 1", teste_limite_fracao1, False)]

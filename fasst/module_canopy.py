@@ -723,7 +723,8 @@ def gap_prob(num_layers, max_thetar, nthetar, lai, sai, clump, g_bar, cosr):
             t1 = _fdiv((lai[i] + sai[i]) * clmp[i] * g_bar[i, j], cosr[j])
             if abs(t1) > 50.0:
                 t1 = _fdiv(1.1 * (lai[i] + sai[i]) * clmp[i] * g_bar[i, j], cosr[j - 1])
-            t1 = min(1.0, t1)
+            # O Fortran limitava aqui t1 a 1 (transmissão de cada camada >= e^-1), contra Beer-Lambert:
+            # com G correto, a difusa do dossel da alta saía 20 % acima (pente fino, Etapa 6).
             po[i, j] = math.exp(-t1)
             po[i, j] = _anint(po[i, j], 20)
 
