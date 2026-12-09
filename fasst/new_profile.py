@@ -215,8 +215,12 @@ above, all of which ``break`` with the error still above tolerance.
 converging. The counter only observes: no output changes. (The
 "transcription-doc PENDENCIAS" item that deferred this is now outdated.)
 Each non-converged sub-step is also appended to ``save.nao_convergidos`` as
-``(year, doy, hour, ii, iflag, errort, errorm)`` -- the final temperature
-increment (K) and pressure-head error (m) the loop stopped with -- and
+``(year, doy, hour, ii, iflag, errort, errorm, rhs_errort, rhs_errorm)``:
+``errort``/``errorm`` are the size of the last Newton increment (K, before
+the ``dtop`` limiter) and of the pressure-head error (m); ``rhs_errort`` and
+``rhs_errorm`` are the residual, max ``|D|`` of the last soil_tmp call
+(J/m^3 over the sub-step) and of the last soil_moisture call (m^3/m^3), i.e.
+at the start of the last iteration. Each one is
 logged once with ``logging.getLogger("fasst").warning``. Still no output
 changes.
 
@@ -560,7 +564,8 @@ class NewProfileState:
     # not in the Fortran: sub-steps per inner-loop exit (index = iflag, 0 = converged).
     # See module docstring, point 3.
     saidas_newton: list = field(default_factory=lambda: [0] * 8)
-    # not in the Fortran: (year, doy, hour, ii, iflag, errort, errorm) per non-converged sub-step.
+    # not in the Fortran: (year, doy, hour, ii, iflag, errort, errorm, rhs_errort, rhs_errorm)
+    # per non-converged sub-step. See module docstring, point 3.
     nao_convergidos: list = field(default_factory=list)
 
 
@@ -1934,10 +1939,10 @@ def new_profile(
         if iflag:
             met = state.met[iw]
             reg = (int(met[MetCol.YEAR]), int(met[MetCol.DOY]), int(met[MetCol.HR]), ii, iflag,
-                   float(errort), float(errorm))
+                   float(errort), float(errorm), float(rhs_errort), float(rhs_errorm))
             save.nao_convergidos.append(reg)
             _log.warning("new_profile sem convergir: ano %d dia %d hora %d subpasso %d, saida %d, "
-                         "errort %.3g K, errorm %.3g m", *reg)
+                         "errort %.3g K, errorm %.3g m, residuo |D| %.3g J/m3 e %.3g m3/m3", *reg)
 
         # -- soil profile final check for this sub-step (lines 1518-1564) -----
         if ii == state.step:
