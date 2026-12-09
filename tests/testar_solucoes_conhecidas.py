@@ -58,10 +58,10 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    (Etapa 5).
 
 11. Projeção das folhas esféricas. Com a distribuição esférica de ângulos foliares, a projeção
-   média vale G(θ) = 0,5 em qualquer direção (Ross, 1981). FALHA ESPERADA: dá 0,20, porque
+   média vale G(θ) = 0,5 em qualquer direção (Ross, 1981). Dava 0,20, porque
    o núcleo leva um 2/π de "ajuste" (module_canopy.py:621) e a integral em θk usa o passo
    1/n em vez de (π/2)/n (module_canopy.py:681). A espessura óptica do dossel fica 2,5 vezes
-   menor (Etapa 6 do pente fino).
+   menor (Etapa 6 do pente fino). Corrigido: passa.
 12. Conservação da radiação no dossel. Com folhas e solo negros, tudo que vem do céu é
    absorvido pelas folhas ou pelo solo. FALHA ESPERADA: radiosity e feval leem a matriz Sij
    pela coluna (Sij[camada, céu]), mas é a linha do céu que soma 1; o dossel absorve mais do
@@ -500,7 +500,7 @@ TESTES = [("1 erfc", teste_erfc, False), ("2 linear", teste_linear, True), ("3 S
           ("8 subpasso estável", teste_subpasso_estavel, False),
           ("9 evaporação remove água", teste_evaporacao_remove_agua, False),
           ("10 interceptação", teste_interceptacao, False),
-          ("11 G das folhas esféricas", teste_g_esferica, False),
+          ("11 G das folhas esféricas", teste_g_esferica, True),
           ("12 conservação da radiação no dossel", teste_conservacao_radiacao_dossel, False),
           ("13 ar no dossel", teste_ar_no_dossel, False),
           ("14 Beer-Lambert da difusa", teste_beer_lambert_difusa, False),

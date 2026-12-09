@@ -621,7 +621,8 @@ def kernal(max_thetar, max_thetak, nthetar, nthetak):
             else:
                 phi_prime = math.acos(-(1.0 / math.tan(thetak[j])) * (1.0 / math.tan(thetar[i])))
                 fk[i, j] = f1 * cosr[i] * math.cos(thetak[j]) * (phi_prime - PI * 0.5 - math.tan(phi_prime))
-            fk[i, j] = fk[i, j] * f1                        # ajuste p/ bater com o relatório SWOE
+            # O Fortran multiplicava aqui por mais 2/pi ("ajuste p/ bater com o relatório SWOE"). Com ele
+            # e o passo de mean_proj, G das folhas esféricas dava 0,20 em vez de 0,5 (pente fino, Etapa 6).
             fk[i, j] = _anint(fk[i, j], 20)
 
     return thetar, sinr, cosr, thetak, fk
@@ -676,7 +677,7 @@ def mean_proj(num_layers, max_thetak, max_thetar, nthetar, nthetak, fk, f):
     g_bar = np.zeros((num_layers + 1, max_thetar + 1))
     integrand = np.zeros((num_layers + 1, max_thetar + 1, MAXTK + 1))
 
-    h = 1.0 / nthetak
+    h = 0.5 * PI / nthetak      # thetak vai de 0 a pi/2; no Fortran, h = 1/nthetak (G 2/pi menor)
 
     for i in range(1, num_layers + 1):
         for j in range(1, nthetar + 2):
