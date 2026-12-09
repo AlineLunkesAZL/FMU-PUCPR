@@ -1,0 +1,269 @@
+"""Testes do fasst/ contra soluções conhecidas (pente fino, Etapa 2b). Roda no CI.
+
+Os testes de condução (1 e 2) isolam o núcleo de soil_tmp, trocando em memória, só neste
+processo, as funções injetadas na FasstStep:
+- `th_param` passa a dar k e ρc constantes nos nós de solo;
+- `flow_param` e `soil_moisture` deixam a água parada;
+- `surfenergy` passa a dar o fluxo de superfície pedido, com derivada 0;
+- o fluxo do fundo (`qb` em soil_tmp) recebe o valor pedido.
+O resto (malha, Crank-Nicolson, Newton) é o código de verdade.
+
+Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
+
+1. Degrau semi-infinito (erfc). Fluxo constante q na superfície e fundo isolado:
+   T = T0 + (2q/k)·[√(αt/π)·exp(−z²/4αt) − (z/2)·erfc(z/(2√(αt)))].
+   FALHA ESPERADA: no fim de new_profile (new_profile.py:2114-2119), too/woo/ioo/phoo/smoo
+   guardam o estado do INÍCIO do último subpasso, e o 1º subpasso do registro seguinte parte
+   dele (told = too) e refaz aquele subpasso. Cada hora avança 11 dos 12 subpassos de 300 s e o
+   perfil fica 12 % abaixo. Guardando o estado do fim (stt, wvc, ice, phead, soil_moist), o erro
+   cai para 9 % e o teste passa (Etapa 2 do pente fino; muda o caso B, precisa de decisão do grupo).
+2. Estado estacionário linear. Perfil inicial linear e fluxos iguais em cima e embaixo
+   (−k·G na superfície, +k·G no fundo): o perfil não pode mudar.
+3. Patamar de Stefan. Solo nu a +2 °C sob ar a −10 °C, sem sol. A frente de congelamento,
+   entre o nó congelado mais fundo e o seguinte, tem de conter a posição de Stefan
+   X = √(2·k_f·∫(0 − T_sup)dt / (ρ_w·L·θ)), com k_f e θ do próprio modelo e uma folga de 25 %.
+   Se o calor latente tiver o sinal errado (o sinal antigo, de antes do PR #7), a frente avança
+   2 a 3 vezes mais depressa e o teste falha. Rode com --sinal-antigo para ver.
+4. Resfriamento só por LW. Sem sol, sem vento e com ar seco: a variação da entalpia da coluna
+   tem de seguir o saldo de onda longa (até 11 %), e o sensível mais o latente têm de ser pequenos.
+   A entalpia usa os volumes de controle do soil_tmp (delzs, e o espaçamento inteiro no topo).
+   FALHA ESPERADA, pelo mesmo motivo do teste 1: a coluna perde 12,9 % a menos que o saldo de LW
+   (8,6 % com a correção; esse resto ainda não tem explicação).
+5. Princípio do máximo. No caso 3, nenhum nó pode passar de max(T0, T_ar).
+   FALHA ESPERADA: hoje um nó vai a +14 °C na hora 72 (Etapa 2 do pente fino). Com a correção
+   do teste 1, isso some, mas na 1ª hora os vizinhos da superfície ainda vão a +3,06 °C.
+
+Uma FALHA ESPERADA documenta um erro do código atual sem deixar o CI vermelho. Se o teste
+passar a valer (alguém corrigiu o erro), o script acusa, para que a marcação seja retirada.
+
+Saída 0 quando tudo está como esperado.
+"""
+import contextlib
+import dataclasses
+import math
+import sys
+import types
+from pathlib import Path
+
+AQUI = Path(__file__).resolve().parent
+sys.path[:0] = [str(AQUI.parent), str(AQUI)]
+
+from comparar_baseline_grayling import MET, ler_met, parametros, registro  # noqa: E402
+import fasst.fasst_main as fm  # noqa: E402
+import fasst.new_profile as npm  # noqa: E402
+import fasst.soil_tmp as stm  # noqa: E402
+from fasst.constants import LHFUS, TREF  # noqa: E402
+from fasst.fasst_step import FasstStep, LowVegetation  # noqa: E402
+
+SIGMA = 5.67e-8
+RHO_W, RHO_GELO = 1000.0, 917.0
+ANCORA_SINAL = "(Grayling 23-24/09/1992, case B).\n                    rhsi = rhsDi * (state.ice[i] - iceo[i])"
+ANCORA_QB = "qb = 2.0 * 7.5e-2"
+BASE = ler_met(MET)[0]
+
+
+def _soil_tmp_modificado(nome, trocas):
+    src = Path(stm.__file__).read_text(encoding="utf-8")
+    for a, b in trocas:
+        assert src.count(a) == 1, a
+        src = src.replace(a, b)
+    mod = types.ModuleType(nome)
+    mod.__package__ = "fasst"
+    sys.modules[nome] = mod
+    exec(compile(src, stm.__file__, "exec"), mod.__dict__)
+    return mod
+
+
+@contextlib.contextmanager
+def trocar(**novos):
+    """Troca atributos de fm/npm só dentro do bloco."""
+    alvos = {"soil_tmp": fm, "th_param": fm, "flow_param": fm, "soil_moisture": fm, "surfenergy": npm}
+    antigos = {k: getattr(alvos[k], k) for k in novos}
+    try:
+        for k, v in novos.items():
+            setattr(alvos[k], k, v)
+        yield
+    finally:
+        for k, v in antigos.items():
+            setattr(alvos[k], k, v)
+
+
+def forcante(k, ta, ws=2.0, rh=80.0, eps_ceu=0.95):
+    m = dict(BASE)
+    m.update(doy=259 + k // 24, hr=k % 24, tmp=ta, rh=rh, ws=ws, prec=0.0, tsol=0.0, dir=0.0, dif=0.0,
+             ir=eps_ceu * SIGMA * (ta + TREF) ** 4, zen=120.0)
+    return registro(m)
+
+
+def modelo(t0_perfil, theta, ta, **kw):
+    """t0_perfil: lista de (profundidade m, °C)."""
+    p = parametros("B")
+    p.low_veg = LowVegetation(0)
+    p.initial_temperatures = list(t0_perfil)
+    p.initial_moistures = [(0.0, theta), (2.0, theta)]
+    return FasstStep(p, forcante(0, ta, **kw))
+
+
+def prof(st, i):
+    return float(st.nz[st.nnodes] - st.nz[i])
+
+
+def entalpia(st):
+    """Entalpia da coluna com os volumes que o soil_tmp usa: delzs, e o espaçamento inteiro no topo."""
+    n = st.nnodes
+    dz = [float(st.delzs[i]) for i in range(1, n)] + [float(st.nz[n] - st.nz[n - 1])]
+    return sum(dz[j] * (float(st.grspheat[j + 1]) * (float(st.stt[j + 1]) - TREF)
+                        - RHO_GELO * LHFUS * float(st.ice[j + 1])) for j in range(n))
+
+
+def nucleo_conducao(K, C, q_sup, q_fundo_para_cima):
+    """Funções trocadas para os testes 1 e 2 (ver docstring do módulo)."""
+    th0, fp0, se0 = fm.th_param, fm.flow_param, npm.surfenergy
+    st_qb = _soil_tmp_modificado("fasst._st_qb", [(ANCORA_QB, f"qb = {-2.0 * q_fundo_para_cima!r}")])
+
+    def th_param(st, *a, **k):
+        r = th0(st, *a, **k)
+        for i in range(1, st.nnodes + 1):
+            st.grthcond[i], st.grspheat[i] = K, C
+        return r
+
+    def flow_param(st, *a, **k):
+        r = fp0(st, *a, **k)
+        for nome in ("flowu", "flowl", "fv1", "vin"):
+            getattr(st, nome)[:] = 0.0
+        return r
+
+    def surfenergy(*a, **k):
+        return dataclasses.replace(se0(*a, **k), isurfg=q_sup, disurfg=0.0)
+
+    return dict(th_param=th_param, flow_param=flow_param, surfenergy=surfenergy,
+                soil_moisture=lambda st, *a: (0.0, 0.0, 0.0, 0.0, 0.0), soil_tmp=st_qb.soil_tmp)
+
+
+def teste_erfc():
+    K, C, T0, Q = 1.0, 2.0e6, 10.0, 50.0
+    alfa, pior = K / C, 0.0
+    with trocar(**nucleo_conducao(K, C, Q, 0.0)):
+        m = modelo([(0.0, T0), (2.0, T0)], 0.15, T0)
+        for k in range(24):
+            m.step(None if k == 0 else forcante(k, T0))
+            if k + 1 in (6, 12, 24):
+                st, t = m.state, (k + 1) * 3600.0
+                sup = 2 * Q / K * math.sqrt(alfa * t / math.pi)
+                for i in range(1, st.nnodes + 1):
+                    z = prof(st, i)
+                    if z <= 0.6:
+                        ex = 2 * Q / K * (math.sqrt(alfa * t / math.pi) * math.exp(-z * z / (4 * alfa * t))
+                                          - z / 2 * math.erfc(z / (2 * math.sqrt(alfa * t))))
+                        pior = max(pior, abs(float(st.stt[i]) - TREF - T0 - ex) / sup)
+    ok = pior <= 0.10
+    return ok, f"maior erro / subida da superfície = {pior:.3f} (limite 0,10)"
+
+
+def teste_linear():
+    K, C, G = 1.0, 2.0e6, 5.0                     # G = dT/d(profundidade), K/m
+    T_sup = 5.0
+    perfil = [(0.0, T_sup), (2.0, T_sup + 2.0 * G)]
+    with trocar(**nucleo_conducao(K, C, -K * G, K * G)):
+        m = modelo(perfil, 0.15, T_sup)
+        st = m.state
+        ini = {i: (prof(st, i), float(st.stt[i])) for i in range(1, st.nnodes + 1)}
+        for k in range(48):
+            m.step(None if k == 0 else forcante(k, T_sup))
+        st = m.state
+        pior = max(abs(float(st.stt[i]) - ini[i][1]) for i in range(1, st.nnodes + 1))
+        lin = max(abs(float(st.stt[i]) - TREF - (T_sup + G * prof(st, i))) for i in range(1, st.nnodes + 1))
+    ok = pior <= 0.05
+    return ok, (f"maior mudança do perfil em 48 h = {pior:.3f} K (limite 0,05); "
+                f"afastamento do perfil linear no fim = {lin:.3f} K")
+
+
+def _congelar(horas, sinal_antigo=False):
+    troca = {}
+    if sinal_antigo:
+        mod = _soil_tmp_modificado("fasst._st_sinal_antigo",
+                                   [(ANCORA_SINAL, ANCORA_SINAL.replace("rhsi = rhsDi", "rhsi = -rhsDi"))])
+        troca["soil_tmp"] = mod.soil_tmp
+    T0, TA, regs = 2.0, -10.0, []
+    with trocar(**troca):
+        m = modelo([(0.0, T0), (2.0, T0)], 0.3, TA)
+        st = m.state
+        theta0 = {i: float(st.soil_moist[i]) for i in range(1, st.nnodes + 1)}
+        int_dT = 0.0
+        for k in range(horas):
+            o = m.step(None if k == 0 else forcante(k, TA))
+            st = m.state
+            int_dT += max(0.0, TREF - o["Grtemp"]) * 3600.0
+            regs.append(dict(k=k + 1, int_dT=int_dT, Tmax=max(float(st.stt[i]) - TREF for i in range(1, st.nnodes + 1)),
+                             nos=[(prof(st, i), float(st.ice[i]), float(st.grthcond[i]), theta0.get(i, 0.0))
+                                  for i in range(1, st.nnodes + 1)]))
+    return regs, T0, TA
+
+
+def teste_stefan(sinal_antigo=False):
+    regs, _, _ = _congelar(48, sinal_antigo)
+    linhas, ok = [], True
+    for r in regs:
+        if r["k"] not in (12, 24, 36, 48):
+            continue
+        nos = sorted(r["nos"])                                   # da superfície para baixo
+        cong = [n for n in nos if n[1] > 1e-6]
+        livres = [n for n in nos if n[1] <= 1e-6 and n[0] > (cong[-1][0] if cong else -1)]
+        if not cong or not livres:
+            ok = False
+            linhas.append(f"{r['k']} h: sem frente definida")
+            continue
+        kf = sum(n[2] for n in cong) / len(cong)
+        theta = sum(n[3] for n in cong) / len(cong)
+        X = math.sqrt(2 * kf * r["int_dT"] / (RHO_W * LHFUS * theta))
+        a, b = cong[-1][0], livres[0][0]
+        dentro = a - 0.25 * X <= X <= b + 0.25 * X
+        ok &= dentro
+        linhas.append(f"{r['k']} h: Stefan {X:.3f} m, frente entre {a:.3f} e {b:.3f} m {'ok' if dentro else 'FORA'}")
+    return ok, "; ".join(linhas)
+
+
+def teste_lw():
+    T0 = 15.0
+    m = modelo([(0.0, T0), (2.0, T0)], 0.15, T0, ws=0.0, rh=5.0, eps_ceu=0.7)
+    H0, lw, turb = entalpia(m.state), 0.0, 0.0
+    for k in range(24):
+        o = m.step(None if k == 0 else forcante(k, T0, ws=0.0, rh=5.0, eps_ceu=0.7))
+        lw += (o["IRdown"] + o["IRup"]) * 3600.0
+        turb += (o["SHeat"] + o["LHeat"]) * 3600.0
+    dH = entalpia(m.state) - H0
+    e1 = abs(dH - lw) / abs(lw)
+    e2 = abs(turb) / abs(lw)
+    ok = e1 <= 0.11 and e2 <= 0.15
+    return ok, (f"ΔH = {dH / 1e6:.3f} MJ/m², ∫LW = {lw / 1e6:.3f} MJ/m², ∫(sensível + latente) = {turb / 1e6:.3f} MJ/m²; "
+                f"|ΔH − ∫LW|/|∫LW| = {e1:.3f} (limite 0,11), |turb|/|∫LW| = {e2:.2f} (limite 0,15)")
+
+
+def teste_maximo():
+    regs, T0, TA = _congelar(120)
+    pior = max(regs, key=lambda r: r["Tmax"])
+    ok = pior["Tmax"] <= max(T0, TA) + 0.1
+    return ok, f"maior temperatura {pior['Tmax']:.2f} °C na hora {pior['k']}; limite {max(T0, TA) + 0.1:.1f} °C"
+
+
+# (nome, função, deve passar hoje?)
+TESTES = [("1 erfc", teste_erfc, False), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
+          ("4 LW", teste_lw, False), ("5 princípio do máximo", teste_maximo, False)]
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if "--sinal-antigo" in sys.argv:
+        ok, txt = teste_stefan(sinal_antigo=True)
+        print(f"3 Stefan com o sinal ANTIGO: {'passou' if ok else 'falhou'}: {txt}")
+        sys.exit(0 if not ok else 1)          # o esperado é falhar
+    falhas = []
+    for nome, f, espera in TESTES:
+        ok, txt = f()
+        rot = ("OK" if ok else "FALHOU") if espera else ("FALHA ESPERADA" if not ok else "PASSOU (retire a falha esperada)")
+        print(f"{nome}: {rot}: {txt}", flush=True)
+        if ok != espera:
+            falhas.append(nome)
+    if falhas:
+        print("ERRO em:", ", ".join(falhas))
+        sys.exit(1)
+    print("OK: solucoes conhecidas")
