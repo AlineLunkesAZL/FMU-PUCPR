@@ -63,9 +63,9 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    1/n em vez de (π/2)/n (module_canopy.py:681). A espessura óptica do dossel fica 2,5 vezes
    menor (Etapa 6 do pente fino). Corrigido: passa.
 12. Conservação da radiação no dossel. Com folhas e solo negros, tudo que vem do céu é
-   absorvido pelas folhas ou pelo solo. FALHA ESPERADA: radiosity e feval leem a matriz Sij
-   pela coluna (Sij[camada, céu]), mas é a linha do céu que soma 1; o dossel absorve mais do
-   que o céu manda (Etapa 6).
+   absorvido pelas folhas ou pelo solo. A matriz Sij sai de fmatrix como [fonte, destino], e
+   radiosity, feval e output a leem como [destino, fonte]: o dossel absorvia 1,5 vez o que o céu
+   manda (Etapa 6). Corrigido (Sij transposta em smatrix): passa.
 13. Ar dentro do dossel. canopy_met (module_canopy.py:1866) faz tai = ta[°C]·fator do perfil,
    e o desvio em relação ao ar acima depende da origem da escala. FALHA ESPERADA: com o ar a
    0 °C o desvio é 0; a 20 °C, de dia, é de −2,1 K (Etapa 6).
@@ -501,7 +501,7 @@ TESTES = [("1 erfc", teste_erfc, False), ("2 linear", teste_linear, True), ("3 S
           ("9 evaporação remove água", teste_evaporacao_remove_agua, False),
           ("10 interceptação", teste_interceptacao, False),
           ("11 G das folhas esféricas", teste_g_esferica, True),
-          ("12 conservação da radiação no dossel", teste_conservacao_radiacao_dossel, False),
+          ("12 conservação da radiação no dossel", teste_conservacao_radiacao_dossel, True),
           ("13 ar no dossel", teste_ar_no_dossel, False),
           ("14 Beer-Lambert da difusa", teste_beer_lambert_difusa, True),
           ("15 limite LAI → 0", teste_limite_lai0, False),

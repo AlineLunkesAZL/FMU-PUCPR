@@ -842,7 +842,10 @@ def smatrix(num_layers, max_thetar, nthetar, sinr, cosr, Fijr):
             Sij[i, j] = PI * h * (0.5 * (integrand[i, j, 1] + integrand[i, j, nthetar + 1]) + sumf)
             Sij[i, j] = _anint(Sij[i, j], 20)
 
-    return Sij
+    # fmatrix grava Fijr[fonte, destino] (a linha do céu soma 1, a de cada camada 2: as duas faces),
+    # e radiosity, feval e output leem Sij[destino, fonte]. No Fortran a matriz saía sem transpor,
+    # e a radiação não fechava: o dossel absorvia 1,5 vez a solar incidente (pente fino, Etapa 6).
+    return Sij.T.copy()
 
 
 # ---------------------------------------------------------------------------
