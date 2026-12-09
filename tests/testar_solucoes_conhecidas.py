@@ -33,6 +33,16 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    FALHA ESPERADA: hoje um nó vai a +14 °C na hora 72 (Etapa 2 do pente fino). Com a correção
    do teste 1, isso some, mas na 1ª hora os vizinhos da superfície ainda vão a +3,06 °C.
 
+6. Capacidade térmica da rasteira (caso B). A folhagem é um nó do perfil (`VG`) com Δz = altura
+   da folhagem e ρc = sigfl·SPHVEG·ρ_água (th_param.py:430-432). Ela pode guardar no máximo
+   2·10⁴ J/m²K, o que já corresponde a 5,7 kg/m² de planta fresca com c = 3500 J/kgK.
+   FALHA ESPERADA: guarda 1,2·10⁶ J/m²K, como uma laje de água de ~30 cm. É a causa do atraso
+   de ~4 h da folhagem (Etapa 3 do pente fino).
+7. Volume do nó de cima do solo sob a rasteira. O Δz do nó deve ser a metade da distância ao nó
+   de baixo (0,0075 m). FALHA ESPERADA: new_profile.py:1428-1431 usa metade da distância entre
+   os vizinhos, e a metade de baixo da folhagem entra como solo (0,24 m). É a causa do atraso de
+   ~4 h da superfície do solo (Etapa 3).
+
 Uma FALHA ESPERADA documenta um erro do código atual sem deixar o CI vermelho. Se o teste
 passar a valer (alguém corrigiu o erro), o script acusa, para que a marcação seja retirada.
 
@@ -246,9 +256,39 @@ def teste_maximo():
     return ok, f"maior temperatura {pior['Tmax']:.2f} °C na hora {pior['k']}; limite {max(T0, TA) + 0.1:.1f} °C"
 
 
+def _rasteira_caso_b(horas=8):
+    met = ler_met(MET)
+    m = FasstStep(parametros("B"), registro(met[0]))
+    for k in range(horas):
+        m.step(None if k == 0 else registro(met[k]))
+    st = m.state
+    n = st.nnodes
+    assert st.ntemp == n + 1 and st.node_type[n + 1] == "VG", (st.ntemp, st.node_type[n + 1])
+    return st, n
+
+
+def teste_capacidade_folhagem():
+    st, n = _rasteira_caso_b()
+    hfol = float(st.nz[n + 1] - st.nz[n])
+    cap = float(st.grspheat[n + 1]) * hfol
+    ok = cap <= 2.0e4
+    return ok, f"folhagem: ρc {float(st.grspheat[n + 1]):.3g} J/m³K × {hfol:.3f} m = {cap:.3g} J/m²K (limite 2e4)"
+
+
+def teste_volume_no_superficie():
+    st, n = _rasteira_caso_b()
+    z = lambda i: float(st.nz[i])  # noqa: E731
+    usado, fisico = 0.5 * (z(n + 1) - z(n - 1)), 0.5 * (z(n) - z(n - 1))
+    ok = usado <= fisico + 1e-9
+    return ok, (f"nó de cima do solo: Δz usado {usado:.4f} m, metade da distância ao nó de baixo {fisico:.4f} m; "
+                f"capacidade {float(st.grspheat[n]) * usado:.3g} contra {float(st.grspheat[n]) * fisico:.3g} J/m²K")
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, False), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
-          ("4 LW", teste_lw, False), ("5 princípio do máximo", teste_maximo, False)]
+          ("4 LW", teste_lw, False), ("5 princípio do máximo", teste_maximo, False),
+          ("6 capacidade da folhagem", teste_capacidade_folhagem, False),
+          ("7 volume do nó de superfície", teste_volume_no_superficie, False)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
