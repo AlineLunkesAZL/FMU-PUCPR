@@ -214,6 +214,11 @@ above, all of which ``break`` with the error still above tolerance.
 ``sum(saidas_newton[1:])`` is the number of sub-steps accepted without
 converging. The counter only observes: no output changes. (The
 "transcription-doc PENDENCIAS" item that deferred this is now outdated.)
+Each non-converged sub-step is also appended to ``save.nao_convergidos`` as
+``(year, doy, hour, ii, iflag, errort, errorm)`` -- the final temperature
+increment (K) and pressure-head error (m) the loop stopped with -- and
+logged once with ``logging.getLogger("fasst").warning``. Still no output
+changes.
 
 Point 4 -- ``iflag``: two unrelated meanings, one name
 ------------------------------------------------------------
@@ -424,6 +429,7 @@ contract rather than its possible runtime behavior. Flagged, not resolved
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass, field
 from typing import Callable, Optional, Tuple
@@ -455,6 +461,7 @@ from .surfenergy import LowVegMetResult, surfenergy
 
 __all__ = ["NewProfileState", "NewProfileResult", "new_profile"]
 
+_log = logging.getLogger("fasst")
 _MAXITER = 10  # Fortran integer(ip),parameter:: maxiter = 10
 _ALLOWERRORT = 2e-2  # K, acceptable error for temperature iterations
 _ALLOWERRORM = 2e-3  # m, acceptable error for pressure-head iterations
@@ -553,6 +560,8 @@ class NewProfileState:
     # not in the Fortran: sub-steps per inner-loop exit (index = iflag, 0 = converged).
     # See module docstring, point 3.
     saidas_newton: list = field(default_factory=lambda: [0] * 8)
+    # not in the Fortran: (year, doy, hour, ii, iflag, errort, errorm) per non-converged sub-step.
+    nao_convergidos: list = field(default_factory=list)
 
 
 @dataclass
@@ -1922,6 +1931,13 @@ def new_profile(
                         break
         # END OF INNER ITERATION LOOP -----------------------------------------
         save.saidas_newton[iflag] += 1          # only counts; see docstring, point 3
+        if iflag:
+            met = state.met[iw]
+            reg = (int(met[MetCol.YEAR]), int(met[MetCol.DOY]), int(met[MetCol.HR]), ii, iflag,
+                   float(errort), float(errorm))
+            save.nao_convergidos.append(reg)
+            _log.warning("new_profile sem convergir: ano %d dia %d hora %d subpasso %d, saida %d, "
+                         "errort %.3g K, errorm %.3g m", *reg)
 
         # -- soil profile final check for this sub-step (lines 1518-1564) -----
         if ii == state.step:
