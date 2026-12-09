@@ -62,9 +62,10 @@ Dezessete casos, cada um com alguns segundos. A docstring do script descreve cad
 15 a 17. casos-limite do dossel: LAI → 0, fração de alta 0 e fração de alta 1.
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
-fluxo do fundo, para isolar a condução. Os casos 1 e 4 a 17 são FALHAS
+fluxo do fundo, para isolar a condução. Os casos 1, 4 a 10, 13 e 15 a 17 são FALHAS
 ESPERADAS: documentam erros do código atual, achados nas Etapas 2 a 6 do pente fino. O script
 sai com 0 enquanto eles falham, e com 1 se um deles passar, para que a marcação seja retirada junto com a correção.
+Os casos 11, 12 e 14 eram falhas esperadas e passam desde as correções do dossel da Etapa 6.
 `--sinal-antigo` roda o caso 3 com o sinal do calor latente de antes do PR #7, e sai com 0 se
 o caso falhar, como deve: a frente vai 2 a 3 vezes mais fundo que Stefan.
 
