@@ -25,11 +25,13 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    Se o calor latente tiver o sinal errado (o sinal antigo, de antes do PR #7), a frente avança
    2 a 3 vezes mais depressa e o teste falha. Rode com --sinal-antigo para ver.
 4. Resfriamento só por LW. Sem sol, sem vento e com ar seco: a variação da entalpia da coluna
-   tem de seguir o saldo de onda longa (até 13 %), e o sensível mais o latente têm de ser pequenos.
-   FALHA ESPERADA, pelo mesmo motivo do teste 1: a coluna perde 15 % a menos que o saldo de LW
-   (11 % com a correção).
+   tem de seguir o saldo de onda longa (até 11 %), e o sensível mais o latente têm de ser pequenos.
+   A entalpia usa os volumes de controle do soil_tmp (delzs, e o espaçamento inteiro no topo).
+   FALHA ESPERADA, pelo mesmo motivo do teste 1: a coluna perde 12,9 % a menos que o saldo de LW
+   (8,6 % com a correção; esse resto ainda não tem explicação).
 5. Princípio do máximo. No caso 3, nenhum nó pode passar de max(T0, T_ar).
-   FALHA ESPERADA: hoje um nó vai a +14 °C (Etapa 2 do pente fino).
+   FALHA ESPERADA: hoje um nó vai a +14 °C na hora 72 (Etapa 2 do pente fino). Com a correção
+   do teste 1, isso some, mas na 1ª hora os vizinhos da superfície ainda vão a +3,06 °C.
 
 Uma FALHA ESPERADA documenta um erro do código atual sem deixar o CI vermelho. Se o teste
 passar a valer (alguém corrigiu o erro), o script acusa, para que a marcação seja retirada.
@@ -107,13 +109,11 @@ def prof(st, i):
 
 
 def entalpia(st):
-    n, z, H = st.nnodes, [float(st.nz[i]) for i in range(1, st.nnodes + 1)], 0.0
-    for j in range(n):
-        baixo = z[0] if j == 0 else 0.5 * (z[j] + z[j - 1])
-        cima = z[-1] if j == n - 1 else 0.5 * (z[j] + z[j + 1])
-        H += abs(cima - baixo) * (float(st.grspheat[j + 1]) * (float(st.stt[j + 1]) - TREF)
-                                  - RHO_GELO * LHFUS * float(st.ice[j + 1]))
-    return H
+    """Entalpia da coluna com os volumes que o soil_tmp usa: delzs, e o espaçamento inteiro no topo."""
+    n = st.nnodes
+    dz = [float(st.delzs[i]) for i in range(1, n)] + [float(st.nz[n] - st.nz[n - 1])]
+    return sum(dz[j] * (float(st.grspheat[j + 1]) * (float(st.stt[j + 1]) - TREF)
+                        - RHO_GELO * LHFUS * float(st.ice[j + 1])) for j in range(n))
 
 
 def nucleo_conducao(K, C, q_sup, q_fundo_para_cima):
@@ -234,9 +234,9 @@ def teste_lw():
     dH = entalpia(m.state) - H0
     e1 = abs(dH - lw) / abs(lw)
     e2 = abs(turb) / abs(lw)
-    ok = e1 <= 0.13 and e2 <= 0.15
+    ok = e1 <= 0.11 and e2 <= 0.15
     return ok, (f"ΔH = {dH / 1e6:.3f} MJ/m², ∫LW = {lw / 1e6:.3f} MJ/m², ∫(sensível + latente) = {turb / 1e6:.3f} MJ/m²; "
-                f"|ΔH − ∫LW|/|∫LW| = {e1:.3f} (limite 0,13), |turb|/|∫LW| = {e2:.2f} (limite 0,15)")
+                f"|ΔH − ∫LW|/|∫LW| = {e1:.3f} (limite 0,11), |turb|/|∫LW| = {e2:.2f} (limite 0,15)")
 
 
 def teste_maximo():
