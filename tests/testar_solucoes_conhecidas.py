@@ -80,9 +80,9 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    16. a mista com fração de alta 0 deve ser igual à rasteira;
    17. a mista com fração de alta 1 é comparada com a alta também com fração 1: numa mistura de
        áreas seriam iguais; na montagem empilhada, a diferença é a rasteira sob o dossel.
-   FALHAS ESPERADAS: 3,6, 6,5 e 9,5 K. Com LAI ou fração 0 o dossel continua ligado: perde o
-   calor sensível e o latente, que escalam com eles, mas continua irradiando e esfria sem
-   limite (Etapa 6).
+   FALHAS ESPERADAS: 6,9, 12,8 e 9,0 K (3,6, 6,5 e 9,5 K antes das correções de G, do teto e de
+   Sij). Com LAI ou fração 0 o dossel continua ligado: perde o calor sensível e o latente, que
+   escalam com eles, mas continua irradiando e esfria sem limite (Etapa 6).
 
 Uma FALHA ESPERADA documenta um erro do código atual sem deixar o CI vermelho. Se o teste
 passar a valer (alguém corrigiu o erro), o script acusa, para que a marcação seja retirada.
