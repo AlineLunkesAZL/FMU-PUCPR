@@ -105,6 +105,7 @@ a coincidência de nome entre o parâmetro ``sigfh`` de qfunc e o estado
 global ``state.sigfh`` (são variáveis diferentes).
 """
 
+import logging
 import math
 from dataclasses import dataclass, field
 
@@ -132,6 +133,7 @@ NC = NCLAYERS + 3     # epsc, alp, rho, tau, clump, x, sabs, a, lai, ful, ... (a
 NC2 = NCLAYERS + 3    # Sij, Wir (pré-alocação; scalc_2a devolve o tamanho exato)
 NPSI = NCLAYERS + 3   # psi (usa até nclayers+1)
 
+_log = logging.getLogger("fasst")
 MAX_THETAR = 30   # parameter local de canopy_met
 N_THETAR = 9
 N_THETAK = 9
@@ -154,6 +156,9 @@ class CanopySavedState:
     tau: np.ndarray = field(default_factory=lambda: np.zeros(NC))
     alp: np.ndarray = field(default_factory=lambda: np.zeros(NC))
     psi: np.ndarray = field(default_factory=lambda: np.zeros(NPSI))
+    # nao esta no Fortran: (ano, doy, hora, sumdx) de cada passo em que o Newton das camadas
+    # parou em MAX_ITER (o Fortran troca x pela temperatura do ar em silencio, so com error_type 2)
+    nao_convergidos: list = field(default_factory=list)
 
 
 def _anint(x: float, p: int = 0) -> float:
@@ -1895,6 +1900,11 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
                 break
 
         if iterations >= MAX_ITER:
+            m = state.met[state.iw]
+            reg = (int(m[MetCol.YEAR]), int(m[MetCol.DOY]), int(m[MetCol.HR]), float(sumdx))
+            canopy.nao_convergidos.append(reg)
+            _log.warning("canopy_met sem convergir: ano %d dia %d hora %d, sum|dx| %.3g K "
+                         "(camadas trocadas pela temperatura do ar)", *reg)
             for i in range(1, ncsnow + 1):
                 x[i] = tai[i]
             state.error_code = 1
