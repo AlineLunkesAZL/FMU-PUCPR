@@ -30,11 +30,16 @@ Newton (`fasst.new_profile._MAXITER`) em 10, 20 e 50. Os critérios:
 - o mínimo da superfície em 23 e em 24/09 varia no máximo 0,1 °C entre os três limites;
 - a superfície só fica abaixo de 0 °C com o ar abaixo de 0 °C;
 - abaixo de 0,5 °C, ela não muda de uma hora para a outra mais que o ar + 1 °C;
-- `theta` fica entre 0 e a porosidade (0,375).
+- `theta` fica entre 0 e a porosidade (0,375);
+- com o limite 10, as horas em que o Newton aceitou algum subpasso sem convergir (saída
+  `n_nao_conv` do adaptador e da FMU) são exatamente as medidas: 17/09 2–3 h, 19/09 21–22 h,
+  23/09 7–9 h (gelo) e 24/09 6 h. Se uma mudança no FASST mudar essa lista, confira e atualize
+  `NAO_CONVERGE`.
 
-Com o sinal antigo do calor latente, o teste falha em seis pontos: 23/09 ia a −4,19 / −3,24 / −7,40 °C e
-24/09 a −1,32 °C com o ar a +0,8 °C. Com o sinal corrigido, os mínimos são −0,40 / −0,36 /
-−0,36 °C e +0,92 / +0,98 / +0,98 °C.
+Com o sinal antigo do calor latente, o teste falha: 23/09 ia a −4,19 / −3,24 / −7,40 °C e
+24/09 a −1,32 °C com o ar a +0,8 °C, e o Newton parava no limite de iterações em 23/09 7–9 h e
+24/09 6 h e 8 h. Com o sinal corrigido, os mínimos são −0,40 / −0,36 / −0,36 °C e
++0,92 / +0,98 / +0,98 °C.
 
 ## `--passo`: FASST dividido = FASST inteiro
 
