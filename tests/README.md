@@ -44,7 +44,7 @@ Com o sinal antigo do calor latente, o teste falha: 23/09 ia a −4,19 / −3,24
 
 ## `testar_solucoes_conhecidas.py`: soluções conhecidas
 
-Dez casos, cada um com alguns segundos. A docstring do script descreve cada caso e seu limite:
+Dezessete casos, cada um com alguns segundos. A docstring do script descreve cada caso e seu limite:
 1. degrau de fluxo num meio semi-infinito (erfc);
 2. estado estacionário linear;
 3. avanço da frente de congelamento (Stefan);
@@ -54,11 +54,16 @@ Dez casos, cada um com alguns segundos. A docstring do script descreve cada caso
 7. volume do nó de cima do solo sob a rasteira;
 8. subpasso interno dentro do critério de estabilidade do próprio `initprofile`;
 9. evaporação do solo sob a rasteira removendo a água correspondente ao latente;
-10. interceptação da chuva pela rasteira.
+10. interceptação da chuva pela rasteira;
+11. projeção G das folhas esféricas (0,5);
+12. conservação da radiação no dossel;
+13. ar dentro do dossel independente da origem da escala de temperatura;
+14. transmissão difusa do dossel contra Beer-Lambert;
+15 a 17. casos-limite do dossel: LAI → 0, fração de alta 0 e fração de alta 1.
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
-fluxo do fundo, para isolar a condução. Os casos 1, 4, 5, 6, 7, 8, 9 e 10 são FALHAS
-ESPERADAS: documentam erros do código atual, achados nas Etapas 2 a 5 do pente fino. O script
+fluxo do fundo, para isolar a condução. Os casos 1 e 4 a 17 são FALHAS
+ESPERADAS: documentam erros do código atual, achados nas Etapas 2 a 6 do pente fino. O script
 sai com 0 enquanto eles falham, e com 1 se um deles passar, para que a marcação seja retirada junto com a correção.
 `--sinal-antigo` roda o caso 3 com o sinal do calor latente de antes do PR #7, e sai com 0 se
 o caso falhar, como deve: a frente vai 2 a 3 vezes mais fundo que Stefan.

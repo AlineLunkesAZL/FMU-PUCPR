@@ -57,6 +57,33 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    que a fração interceptada da chuva do subpasso; abaixo de 1e-6 m, module_lowveg.py:407 a zera
    (Etapa 5).
 
+11. Projeção das folhas esféricas. Com a distribuição esférica de ângulos foliares, a projeção
+   média vale G(θ) = 0,5 em qualquer direção (Ross, 1981). FALHA ESPERADA: dá 0,20, porque
+   o núcleo leva um 2/π de "ajuste" (module_canopy.py:621) e a integral em θk usa o passo
+   1/n em vez de (π/2)/n (module_canopy.py:681). A espessura óptica do dossel fica 2,5 vezes
+   menor (Etapa 6 do pente fino).
+12. Conservação da radiação no dossel. Com folhas e solo negros, tudo que vem do céu é
+   absorvido pelas folhas ou pelo solo. FALHA ESPERADA: radiosity e feval leem a matriz Sij
+   pela coluna (Sij[camada, céu]), mas é a linha do céu que soma 1; o dossel absorve mais do
+   que o céu manda (Etapa 6).
+13. Ar dentro do dossel. canopy_met (module_canopy.py:1866) faz tai = ta[°C]·fator do perfil,
+   e o desvio em relação ao ar acima depende da origem da escala. FALHA ESPERADA: com o ar a
+   0 °C o desvio é 0; a 20 °C, de dia, é de −2,1 K (Etapa 6).
+14. Transmissão difusa do dossel. Sem colisão, a transmissão difusa de um dossel de folhas
+   esféricas é a de Beer-Lambert, 2∫exp(−G·ΣΩ(LAI+SAI)/μ)·μ dμ, com G = 0,5. FALHA ESPERADA: o
+   modelo dá 4 vezes mais (0,32 contra 0,076), pelo caso 11 e pelo teto t1 <= 1 da espessura
+   óptica de cada camada (module_canopy.py:725), que hoje não aparece porque G está baixo (Etapa 6).
+15 a 17. Casos-limite do dossel, 24 h, no nó de cima do solo, com folga de 0,5 K. Mudam a tabela
+   de vegetação (veg_prp) depois de veg_proph. A mista é empilhada (Etapa 1: o dossel por cima
+   da rasteira, e a fração do dossel, sigfh, não entra na radiação), então:
+   15. a alta com LAI 1e-3 deve tender ao solo sem vegetação;
+   16. a mista com fração de alta 0 deve ser igual à rasteira;
+   17. a mista com fração de alta 1 é comparada com a alta também com fração 1: numa mistura de
+       áreas seriam iguais; na montagem empilhada, a diferença é a rasteira sob o dossel.
+   FALHAS ESPERADAS: 3,6, 6,5 e 9,5 K. Com LAI ou fração 0 o dossel continua ligado: perde o
+   calor sensível e o latente, que escalam com eles, mas continua irradiando e esfria sem
+   limite (Etapa 6).
+
 Uma FALHA ESPERADA documenta um erro do código atual sem deixar o CI vermelho. Se o teste
 passar a valer (alguém corrigiu o erro), o script acusa, para que a marcação seja retirada.
 
@@ -306,6 +333,106 @@ def teste_subpasso_estavel():
     return ok, f"subpasso {float(st.deltati):g} s, critério do próprio initprofile {lim:.1f} s"
 
 
+def teste_g_esferica():
+    import numpy as np
+    import fasst.module_canopy as mc
+    th, sinr, cosr, thk, fk = mc.kernal(mc.MAX_THETAR, 30, mc.N_THETAR, mc.N_THETAK)
+    g = mc.mean_proj(1, 30, mc.MAX_THETAR, mc.N_THETAR, mc.N_THETAK, fk,
+                     mc.leaf_slope(1, 30, mc.N_THETAK, np.array([0, 6]), thk))[1, 1:mc.N_THETAR + 2]
+    ok = all(abs(x - 0.5) <= 0.01 for x in g)
+    return ok, f"folhas esféricas: G(θ) de {min(g):.3f} a {max(g):.3f} (exato: 0,5 em toda direção)"
+
+
+def teste_conservacao_radiacao_dossel():
+    import numpy as np
+    import fasst.module_canopy as mc
+    nl = 3
+    z = lambda v: np.array([0.0] + [v] * nl)  # noqa: E731
+    Sij, _ = mc.scalc_2a(nl, mc.MAX_THETAR, mc.N_THETAR, mc.N_THETAK, np.array([0] + [6] * nl),
+                         z(2.0), z(0.0), z(1.0))
+    psi = np.full(nl + 2, 1e-6)                     # folhas e solo quase negros (com 0 o ludcmp recusa a matriz)
+    absorb, aground = mc.radiosity(nl, Sij, psi)
+    total = float(sum(absorb[1:nl + 2]))
+    ok = abs(total - 1.0) <= 0.01
+    return ok, (f"dossel de 3 camadas negras (LAI 2 cada) sobre solo negro: absorvido {total:.3f} do incidente "
+                f"(folhas {float(sum(absorb[1:nl + 1])):.3f}, solo {float(absorb[nl + 1]):.3f}); deve ser 1")
+
+
+def teste_ar_no_dossel():
+    import fasst.module_canopy as mc
+    import numpy as np
+    _, _, f = mc.windprofile(3, 10.0, 500.0, 0.7, np.array([0.0, 3.0, 3.0, 3.0]))
+    a0, a20 = 0.0 * f[3] - 0.0, 20.0 * f[3] - 20.0               # canopy_met: tai = ta[°C]·fator
+    ok = bool(abs(a20 - a0) <= 0.1)
+    return ok, (f"ar na camada de baixo menos o ar acima, de dia: {a0:+.2f} K com o ar a 0 °C e {a20:+.2f} K a "
+                f"20 °C (fator {f[3]:.3f} sobre a temperatura em °C)")
+
+
+def teste_beer_lambert_difusa():
+    import numpy as np
+    import fasst.module_canopy as mc
+    nl = 3
+    lai, sai, cl = np.array([0, 2.38, 2.98, 0.595]), np.array([0, 0.15, 0.125, 0.225]), np.array([0, 0.5, 0.5, 1.0])
+    Sij, _ = mc.scalc_2a(nl, mc.MAX_THETAR, mc.N_THETAR, mc.N_THETAK, np.array([0] + [6] * nl), lai, sai, cl)
+    k = 0.5 * float(sum((lai[1:] + sai[1:]) * cl[1:]))              # G = 0,5 (esféricas) × Σ Ω(LAI + SAI)
+    n = 4000
+    ref = 2.0 * sum(math.exp(-k / mu) * mu for mu in ((i + 0.5) / n for i in range(n))) / n
+    tau = float(Sij[nl + 2, 1])
+    ok = abs(tau - ref) <= 0.05 * ref
+    return ok, f"dossel da alta (LAI 5,95, SAI 0,5): transmissão difusa sem colisão {tau:.4f}, Beer-Lambert {ref:.4f}"
+
+
+# variantes da tabela de vegetação para os casos-limite (colunas de veg_prp do tipo alto)
+_LIMITES = {"lai0": {5: 1e-3, 6: 1e-3}, "f0": {2: 0.0, 3: 0.0}, "f1": {2: 100.0, 3: 100.0}}
+
+
+def _dossel(cenario, tabela=None, horas=24):
+    """Grtemp (°C) do caso B com o dossel da Etapa 1: alta (vegh 3, sem rasteira), mista (vegl 2 +
+    vegh 3) ou solonu (sem vegetação). `tabela` altera veg_prp do tipo alto depois de veg_proph."""
+    import fasst.initsurface as ins
+    from fasst.fasst_step import CanopyLayer, HighVegetation
+    p = parametros("B")
+    if cenario in ("alta", "mista"):
+        p.high_veg = HighVegetation(3, canopy_height_m=999.0, density=999.0, layers=[CanopyLayer() for _ in range(3)])
+    if cenario in ("alta", "solonu"):
+        p.low_veg = LowVegetation(0)
+    orig = ins.veg_proph
+
+    def vp(state, *a):
+        orig(state, *a)
+        for col, val in (tabela or {}).items():
+            state.veg_prp[state.vegh_type, col] = val
+
+    ins.veg_proph = vp
+    try:
+        met = ler_met(MET)
+        m = FasstStep(p, registro(met[0]))
+        return [m.step(None if k == 0 else registro(met[k]))["Grtemp"] - 273.15 for k in range(horas)]
+    finally:
+        ins.veg_proph = orig
+
+
+def _compara(a, b, lim=0.5):
+    d = max(abs(x - y) for x, y in zip(a, b))
+    return d <= lim, d
+
+
+def teste_limite_lai0():
+    ok, d = _compara(_dossel("alta", _LIMITES["lai0"]), _dossel("solonu"))
+    return ok, f"alta com LAI 1e-3 contra solo sem vegetação, 24 h: maior diferença no solo {d:.2f} K (limite 0,5)"
+
+
+def teste_limite_fracao0():
+    ok, d = _compara(_dossel("mista", _LIMITES["f0"]), _dossel("rasteira"))
+    return ok, f"mista com fração de alta 0 contra a rasteira, 24 h: maior diferença no solo {d:.2f} K (limite 0,5)"
+
+
+def teste_limite_fracao1():
+    ok, d = _compara(_dossel("mista", _LIMITES["f1"]), _dossel("alta", _LIMITES["f1"]))
+    return ok, (f"mista com fração de alta 1 contra a alta com fração 1, 24 h: maior diferença no solo {d:.2f} K "
+                f"(limite 0,5)")
+
+
 def _rasteira_sondada(horas, sonda_se=None, sonda_fp=None, sonda_lv=None):
     """Roda o caso B com sondas em surfenergy, flow_param e lowveg_met; restaura no fim."""
     guardado = npm.surfenergy, fm.flow_param, fm.lowveg_met
@@ -372,7 +499,14 @@ TESTES = [("1 erfc", teste_erfc, False), ("2 linear", teste_linear, True), ("3 S
           ("7 volume do nó de superfície", teste_volume_no_superficie, False),
           ("8 subpasso estável", teste_subpasso_estavel, False),
           ("9 evaporação remove água", teste_evaporacao_remove_agua, False),
-          ("10 interceptação", teste_interceptacao, False)]
+          ("10 interceptação", teste_interceptacao, False),
+          ("11 G das folhas esféricas", teste_g_esferica, False),
+          ("12 conservação da radiação no dossel", teste_conservacao_radiacao_dossel, False),
+          ("13 ar no dossel", teste_ar_no_dossel, False),
+          ("14 Beer-Lambert da difusa", teste_beer_lambert_difusa, False),
+          ("15 limite LAI → 0", teste_limite_lai0, False),
+          ("16 limite fração de alta 0", teste_limite_fracao0, False),
+          ("17 limite fração de alta 1", teste_limite_fracao1, False)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
