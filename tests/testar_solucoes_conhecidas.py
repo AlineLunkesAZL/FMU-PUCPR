@@ -43,6 +43,11 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    os vizinhos, e a metade de baixo da folhagem entra como solo (0,24 m). É a causa do atraso de
    ~4 h da superfície do solo (Etapa 3).
 
+8. Subpasso interno do caso B. O initprofile calcula o critério de estabilidade de cada nó,
+   0,45·Δz²·ρc/k, e o subpasso deve ficar abaixo do menor deles. FALHA ESPERADA: com registro
+   de 1 h, initprofile.py:1091-1092 força o subpasso para no mínimo 300 s, contra 67 s no nó de
+   cima. É a principal causa da sensibilidade ao passo (Etapa 4 do pente fino).
+
 Uma FALHA ESPERADA documenta um erro do código atual sem deixar o CI vermelho. Se o teste
 passar a valer (alguém corrigiu o erro), o script acusa, para que a marcação seja retirada.
 
@@ -284,11 +289,20 @@ def teste_volume_no_superficie():
                 f"capacidade {float(st.grspheat[n]) * usado:.3g} contra {float(st.grspheat[n]) * fisico:.3g} J/m²K")
 
 
+def teste_subpasso_estavel():
+    st, n = _rasteira_caso_b(1)
+    lim = min(0.45 * float(st.delzs[i]) ** 2 * float(st.grspheat[i]) / float(st.grthcond[i])
+              for i in range(1, n + 1) if abs(float(st.grthcond[i])) > 1e-12)
+    ok = float(st.deltati) <= lim
+    return ok, f"subpasso {float(st.deltati):g} s, critério do próprio initprofile {lim:.1f} s"
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, False), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, False), ("5 princípio do máximo", teste_maximo, False),
           ("6 capacidade da folhagem", teste_capacidade_folhagem, False),
-          ("7 volume do nó de superfície", teste_volume_no_superficie, False)]
+          ("7 volume do nó de superfície", teste_volume_no_superficie, False),
+          ("8 subpasso estável", teste_subpasso_estavel, False)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
