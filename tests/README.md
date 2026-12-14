@@ -14,13 +14,14 @@ python -B tests/comparar_baseline_grayling.py --controle   # comparador: baselin
 python -B tests/comparar_baseline_grayling.py --passo      # FASST dividido = FASST inteiro
 python -B tests/comparar_baseline_grayling.py              # adaptador da FMU x baseline
 python -B tests/testar_congelamento_grayling.py            # congelamento de 23 e 24/09 (caso B)
+python -B tests/testar_solucoes_conhecidas.py             # condução e congelamento x solução conhecida
 python -B tests/rodar_fmu.py GreenRoofFMU.fmu              # FMU x adaptador em Python
 ```
 
 Cada caso leva alguns minutos. Se algum caso diverge, o script sai com código 1 e mostra o
 primeiro instante e a primeira coluna que divergem. As saídas vão para
 `tests/saida/grayling-<caso>-<fst|flx|vgt>-<modo>.csv`, com os nomes de coluna de `reference/`.
-O GitHub Actions roda os quatro primeiros a cada push e PR
+O GitHub Actions roda os cinco primeiros e o `testar_solucoes_conhecidas.py --sinal-antigo` a cada push e PR
 (`.github/workflows/comparacao-baseline.yml`).
 
 ## `testar_congelamento_grayling.py`: 23 e 24/09
@@ -40,6 +41,23 @@ Com o sinal antigo do calor latente, o teste falha: 23/09 ia a −4,19 / −3,24
 24/09 a −1,32 °C com o ar a +0,8 °C, e o Newton parava no limite de iterações em 23/09 7–9 h e
 24/09 6 h e 8 h. Com o sinal corrigido, os mínimos são −0,40 / −0,36 / −0,36 °C e
 +0,92 / +0,98 / +0,98 °C.
+
+## `testar_solucoes_conhecidas.py`: soluções conhecidas
+
+Cinco casos sintéticos de solo nu, cada um com alguns segundos. A docstring do script descreve
+cada caso e seu limite:
+1. degrau de fluxo num meio semi-infinito (erfc);
+2. estado estacionário linear;
+3. avanço da frente de congelamento (Stefan);
+4. resfriamento só por onda longa;
+5. princípio do máximo.
+
+Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
+fluxo do fundo, para isolar a condução. Os casos 1, 4 e 5 são FALHAS ESPERADAS: documentam
+erros do código atual, achados na Etapa 2 do pente fino. O script sai com 0 enquanto eles
+falham, e com 1 se um deles passar, para que a marcação seja retirada junto com a correção.
+`--sinal-antigo` roda o caso 3 com o sinal do calor latente de antes do PR #7, e sai com 0 se
+o caso falhar, como deve: a frente vai 2 a 3 vezes mais fundo que Stefan.
 
 ## `--passo`: FASST dividido = FASST inteiro
 
