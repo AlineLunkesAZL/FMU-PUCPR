@@ -48,6 +48,15 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    de 1 h, initprofile.py:1091-1092 força o subpasso para no mínimo 300 s, contra 67 s no nó de
    cima. É a principal causa da sensibilidade ao passo (Etapa 4 do pente fino).
 
+9. Evaporação do solo sob a rasteira. A água que sai pelo topo do solo (qtopv) tem de
+   corresponder ao latente que o solo perde, LEg/(ρ_água·L). FALHA ESPERADA: qtopv é limitado
+   por qv_max (new_profile.py:1501-1526), que só usa a condutividade do vapor (kvhtop ~ 1e-15
+   m/s), e fica em ~1e-15 m/s: o solo perde a energia sem perder a água (Etapa 5 do pente fino).
+10. Interceptação da chuva pela rasteira. module_lowveg.py:348 soma à lâmina (m) a taxa de chuva
+   (m/s), sem multiplicar pelo subpasso. FALHA ESPERADA: a lâmina fica centenas de vezes menor
+   que a fração interceptada da chuva do subpasso; abaixo de 1e-6 m, module_lowveg.py:407 a zera
+   (Etapa 5).
+
 Uma FALHA ESPERADA documenta um erro do código atual sem deixar o CI vermelho. Se o teste
 passar a valer (alguém corrigiu o erro), o script acusa, para que a marcação seja retirada.
 
@@ -297,12 +306,73 @@ def teste_subpasso_estavel():
     return ok, f"subpasso {float(st.deltati):g} s, critério do próprio initprofile {lim:.1f} s"
 
 
+def _rasteira_sondada(horas, sonda_se=None, sonda_fp=None, sonda_lv=None):
+    """Roda o caso B com sondas em surfenergy, flow_param e lowveg_met; restaura no fim."""
+    guardado = npm.surfenergy, fm.flow_param, fm.lowveg_met
+    se, fp, lv = guardado
+
+    if sonda_se:
+        npm.surfenergy = lambda st, ii, *a, **k: sonda_se(st, ii, se(st, ii, *a, **k))
+    if sonda_fp:
+        fm.flow_param = lambda st, isn, qtop, qtopv, *a, **k: sonda_fp(st, isn, qtopv, fp(st, isn, qtop, qtopv, *a, **k))
+    if sonda_lv:
+        def _lv(st, *a):
+            r = lv(st, *a)
+            sonda_lv(st, a[-2])            # a[-2] = dmet (0-based), já com o gotejamento somado
+            return r
+        fm.lowveg_met = _lv
+    try:
+        return _rasteira_caso_b(horas)
+    finally:
+        npm.surfenergy, fm.flow_param, fm.lowveg_met = guardado
+
+
+def teste_evaporacao_remove_agua():
+    le, qv = {}, {}
+
+    def se(st, ii, fe):
+        le[(st.iw, ii)] = (fe.lheatg * (fe.mixraf - fe.rhsurf * fe.mixrgrs) / fe.lh, st.deltat_fasst)  # kg/m²s
+        return fe
+
+    def fp(st, isn, qtopv, out):
+        if isn != st.nnodes:                 # chamadas dos subpassos (a de isn = nnodes prepara qv_max)
+            qv[max(le)] = qtopv
+        return out
+
+    _rasteira_sondada(14, sonda_se=se, sonda_fp=fp)
+    energia = abs(sum(e * dt for e, dt in le.values()))                      # kg/m² = mm de água
+    agua = abs(sum(q * le[k][1] for k, q in qv.items())) * 1e3                # mm
+    ok = agua >= 0.5 * energia
+    return ok, (f"0 h a 14 h: o latente do solo equivale a {energia:.3f} mm de água; saem pelo topo "
+                f"{agua:.2e} mm (qtopv)")
+
+
+def teste_interceptacao():
+    obs = {"stll": 0.0, "esperado": 0.0, "chuva": 0.0}
+
+    def lv(st, dmet):
+        vt = st.vegl_type
+        frac = 1.0 - math.exp(-min(50.0, 0.5 * (st.lail + st.veg_prp[vt, 8])))
+        cap = float(st.veg_prp[vt, 7] * (st.lail + st.veg_prp[vt, 8])) * 1e-3          # max_wetl, m
+        p = float(dmet[5]) * st.deltat_fasst                                             # chuva do subpasso, m
+        obs["stll"] = max(obs["stll"], float(st.stll))
+        obs["esperado"] = max(obs["esperado"], min(cap, frac * p))
+        obs["chuva"] = max(obs["chuva"], p)
+
+    _rasteira_sondada(48, sonda_lv=lv)
+    ok = obs["stll"] >= 0.5 * obs["esperado"]
+    return ok, (f"0 h a 48 h: maior lâmina interceptada {obs['stll'] * 1e3:.4f} mm; com a chuva do subpasso "
+                f"(até {obs['chuva'] * 1e3:.3f} mm) o esperado seria {obs['esperado'] * 1e3:.4f} mm")
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, False), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, False), ("5 princípio do máximo", teste_maximo, False),
           ("6 capacidade da folhagem", teste_capacidade_folhagem, False),
           ("7 volume do nó de superfície", teste_volume_no_superficie, False),
-          ("8 subpasso estável", teste_subpasso_estavel, False)]
+          ("8 subpasso estável", teste_subpasso_estavel, False),
+          ("9 evaporação remove água", teste_evaporacao_remove_agua, False),
+          ("10 interceptação", teste_interceptacao, False)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
