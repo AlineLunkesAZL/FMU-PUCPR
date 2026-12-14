@@ -1651,20 +1651,15 @@ def new_profile(
             if ii > 1:
                 if iter_ == 0:
                     for i in range(1, ntot + 1):
-                        if (y[3, i] > EPS and save.x[3, i] < EPS) or (
-                            y[3, i] < EPS and save.x[3, i] > EPS
-                        ):
-                            told[i] = y[1, i]
-                            wvco[i] = y[2, i]
-                            iceo[i] = y[3, i]
-                            sm_old[i] = y[4, i]
-                            ph_old[i] = y[5, i]
-                        else:
-                            told[i] = save.x[1, i]
-                            wvco[i] = save.x[2, i]
-                            iceo[i] = save.x[3, i]
-                            sm_old[i] = save.x[4, i]
-                            ph_old[i] = save.x[5, i]
+                        # B11 (Fase 1 do plano): o estado antigo do subpasso ii e o FIM do subpasso ii-1 (y).
+                        # save.x guarda o estado no inicio das iteracoes do subpasso anterior, um subpasso
+                        # atrasado: cada subpasso refazia o anterior e so ~metade da energia entrava no solo
+                        # (fracao -> 0,5 com muitos subpassos; 99,99 % com y).
+                        told[i] = y[1, i]
+                        wvco[i] = y[2, i]
+                        iceo[i] = y[3, i]
+                        sm_old[i] = y[4, i]
+                        ph_old[i] = y[5, i]
 
                         sinko[i] = save.x[6, i]
                         sinkro[i] = save.x[7, i]

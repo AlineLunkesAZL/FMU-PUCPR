@@ -23,7 +23,7 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
 4. Resfriamento só por LW. Sem sol, sem vento e com ar seco: a variação da entalpia da coluna
    tem de seguir o saldo de onda longa (até 11 %), e o sensível mais o latente têm de ser pequenos.
    A entalpia usa os volumes de controle do soil_tmp (delzs, e o espaçamento inteiro no topo).
-   Passa desde a correção B1.
+   Passa desde as correções B1 e B11.
 5. Princípio do máximo. No caso 3, nenhum nó pode passar de max(T0, T_ar).
    FALHA ESPERADA: hoje um nó vai a +14 °C na hora 72 (Etapa 2 do pente fino). Com a correção
    do teste 1, isso some, mas na 1ª hora os vizinhos da superfície ainda vão a +3,06 °C.
