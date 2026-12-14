@@ -35,8 +35,9 @@ from fasst_adaptador import FasstAdaptador  # noqa: E402
 HORAS = 240
 DIAS = {267: "23/09", 268: "24/09"}
 POROSIDADE = 0.375
-# (dia juliano, hora) com n_nao_conv > 0, medido com maxiter 10 (depois de B2/B4)
-NAO_CONVERGE = [(261, 2), (261, 3), (263, 21), (268, 8)]
+# (dia juliano, hora) com n_nao_conv > 0, medido com maxiter 10 depois das correcoes B1, B11, D1 e B2/B4:
+# 17/09 2-3h, 19/09 21h, 20/09 6h, 24/09 6h. As horas de gelo de 23/09 passaram a convergir.
+NAO_CONVERGE = [(261, 2), (261, 3), (263, 21), (264, 6), (268, 6)]
 
 
 def rodar(maxiter):

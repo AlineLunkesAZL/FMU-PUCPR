@@ -38,9 +38,8 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    ~4 h da superfície do solo (Etapa 3).
 
 8. Subpasso interno do caso B. O initprofile calcula o critério de estabilidade de cada nó,
-   0,45·Δz²·ρc/k, e o subpasso deve ficar abaixo do menor deles. FALHA ESPERADA: com registro
-   de 1 h, initprofile.py:1091-1092 força o subpasso para no mínimo 300 s, contra 67 s no nó de
-   cima. É a principal causa da sensibilidade ao passo (Etapa 4 do pente fino).
+   0,45·Δz²·ρc/k, e o subpasso deve ficar abaixo do menor deles. Passa desde a
+   correção D1 (o piso de 300 s saiu).
 
 9. Evaporação do solo sob a rasteira. A água que sai pelo topo do solo (qtopv) tem de
    corresponder ao latente que o solo perde, LEg/(ρ_água·L). FALHA ESPERADA: qtopv é limitado
@@ -582,6 +581,18 @@ def teste_folha_fechada_rasteira():
                 f"recebido acima do orvalho até {max(excesso, default=0.0):.3g} W/m² (limite 5)")
 
 
+def teste_convergencia_rasteira():
+    """A5 (parcial, SEM GELO): 48 h do caso B nao congelam. Criterio proposto: no maximo 1 % dos subpassos sem
+    convergir. Com gelo sao 2 a 53 % (B2/B4), o que este teste nao cobre."""
+    met = ler_met(MET)
+    m = FasstStep(parametros("B"), registro(met[0]))
+    horas = 48
+    for k in range(horas):
+        m.step(None if k == 0 else registro(met[k]))
+    nc, tot = len(m.fm.profile.nao_convergidos), horas * int(m.state.stepi)
+    return nc <= 0.01 * tot, f"rasteira (caso B), {horas} h: {nc} de {tot} subpassos sem convergir (limite 1 %)"
+
+
 def teste_entalpia_congelamento():
     """B2/B4: coluna fechada que perde 50 W/m2 pelo topo e congela; a entalpia (sensivel + gelo) tem de cair
     exatamente o que saiu."""
@@ -627,7 +638,7 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
           ("6 capacidade da folhagem", teste_capacidade_folhagem, False),
           ("7 volume do nó de superfície", teste_volume_no_superficie, False),
-          ("8 subpasso estável", teste_subpasso_estavel, False),
+          ("8 subpasso estável", teste_subpasso_estavel, True),
           ("9 evaporação remove água", teste_evaporacao_remove_agua, False),
           ("10 interceptação", teste_interceptacao, False),
           ("11 G das folhas esféricas", teste_g_esferica, True),
@@ -641,6 +652,7 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("19 estômatos da rasteira", teste_estomatos_rasteira, False),
           ("20 folha fechada do dossel", teste_folha_fechada_dossel, False),
           ("21 folha fechada da rasteira", teste_folha_fechada_rasteira, False),
+          ("22 convergência da rasteira sem gelo", teste_convergencia_rasteira, True),
           ("23 entalpia no congelamento", teste_entalpia_congelamento, False),
           ("24 água no congelamento", teste_agua_no_congelamento, True)]
 
