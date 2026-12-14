@@ -34,9 +34,8 @@ from fasst_adaptador import FasstAdaptador  # noqa: E402
 HORAS = 240
 DIAS = {267: "23/09", 268: "24/09"}
 POROSIDADE = 0.375
-# (dia juliano, hora) com n_nao_conv > 0, medido com o sinal corrigido e maxiter 10:
-# 17/09 2-3h saida 7, 19/09 21-22h maxiter, 23/09 7-9h saida 6 (gelo), 24/09 6h maxiter
-NAO_CONVERGE = [(261, 2), (261, 3), (263, 21), (263, 22), (267, 7), (267, 8), (267, 9), (268, 6)]
+# (dia juliano, hora) com n_nao_conv > 0, medido com maxiter 10 (depois de B1)
+NAO_CONVERGE = [(261, 2), (261, 3), (263, 22), (264, 6), (267, 7), (267, 9), (267, 10)]
 
 
 def rodar(maxiter):

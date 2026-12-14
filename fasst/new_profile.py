@@ -2111,12 +2111,14 @@ def new_profile(
                 state.delzs[i] = state.delzsi[i]
                 state.nz[i] = state.nzi[i]
 
+    # B1 (pente fino, Etapa 2): guarda o estado do FIM do ultimo subpasso. Com told/wvco/... (inicio do
+    # subpasso) o 1o subpasso do registro seguinte refazia o ultimo do anterior: 11 de 12 subpassos por hora.
     for i in range(1, ntot + 1):
-        state.too[i] = told[i]
-        state.woo[i] = wvco[i]
-        state.ioo[i] = iceo[i]
-        state.phoo[i] = ph_old[i]
-        state.smoo[i] = sm_old[i]
+        state.too[i] = state.stt[i]
+        state.woo[i] = state.wvc[i]
+        state.ioo[i] = state.ice[i]
+        state.phoo[i] = state.phead[i]
+        state.smoo[i] = state.soil_moist[i]
 
     state.storll = state.stll
     state.storls = state.stls

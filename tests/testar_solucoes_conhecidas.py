@@ -12,11 +12,7 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
 
 1. Degrau semi-infinito (erfc). Fluxo constante q na superfície e fundo isolado:
    T = T0 + (2q/k)·[√(αt/π)·exp(−z²/4αt) − (z/2)·erfc(z/(2√(αt)))].
-   FALHA ESPERADA: no fim de new_profile (new_profile.py:2114-2119), too/woo/ioo/phoo/smoo
-   guardam o estado do INÍCIO do último subpasso, e o 1º subpasso do registro seguinte parte
-   dele (told = too) e refaz aquele subpasso. Cada hora avança 11 dos 12 subpassos de 300 s e o
-   perfil fica 12 % abaixo. Guardando o estado do fim (stt, wvc, ice, phead, soil_moist), o erro
-   cai para 9 % e o teste passa (Etapa 2 do pente fino; muda o caso B, precisa de decisão do grupo).
+   Passa desde a correção B1 (o fim de new_profile guarda o estado do fim do último subpasso).
 2. Estado estacionário linear. Perfil inicial linear e fluxos iguais em cima e embaixo
    (−k·G na superfície, +k·G no fundo): o perfil não pode mudar.
 3. Patamar de Stefan. Solo nu a +2 °C sob ar a −10 °C, sem sol. A frente de congelamento,
@@ -27,8 +23,7 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
 4. Resfriamento só por LW. Sem sol, sem vento e com ar seco: a variação da entalpia da coluna
    tem de seguir o saldo de onda longa (até 11 %), e o sensível mais o latente têm de ser pequenos.
    A entalpia usa os volumes de controle do soil_tmp (delzs, e o espaçamento inteiro no topo).
-   FALHA ESPERADA, pelo mesmo motivo do teste 1: a coluna perde 12,9 % a menos que o saldo de LW
-   (8,6 % com a correção; esse resto ainda não tem explicação).
+   Passa desde a correção B1.
 5. Princípio do máximo. No caso 3, nenhum nó pode passar de max(T0, T_ar).
    FALHA ESPERADA: hoje um nó vai a +14 °C na hora 72 (Etapa 2 do pente fino). Com a correção
    do teste 1, isso some, mas na 1ª hora os vizinhos da superfície ainda vão a +3,06 °C.
@@ -580,8 +575,8 @@ def teste_folha_fechada_rasteira():
 
 
 # (nome, função, deve passar hoje?)
-TESTES = [("1 erfc", teste_erfc, False), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
-          ("4 LW", teste_lw, False), ("5 princípio do máximo", teste_maximo, False),
+TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
+          ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, False),
           ("6 capacidade da folhagem", teste_capacidade_folhagem, False),
           ("7 volume do nó de superfície", teste_volume_no_superficie, False),
           ("8 subpasso estável", teste_subpasso_estavel, False),
