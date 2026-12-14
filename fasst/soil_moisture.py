@@ -212,7 +212,9 @@ def soil_moisture(state: FasstState, sm_old, wvco, iceo, sourceo, sinkro, vino, 
             diw = 0.0
             didh = 0.0
             dvdh = 0.0
-            if state.ice[i] + iceo[i] > EPS:
+            # B2/B4: nos de solo (ntype <= 25) tem o gelo fixo no subpasso (new_profile._mudar_fase); didh
+            # deixaria a diagonal negativa no no congelado e o solver criaria agua.
+            if state.ice[i] + iceo[i] > EPS and state.ntype[i] > 25:
                 dwi = 0.5 * (
                     dense(state.stt[i], 0.0, Phase.WATER) / dense(state.stt[i], 0.0, Phase.ICE)
                     + dense(told[i], 0.0, Phase.WATER) / dense(told[i], 0.0, Phase.ICE)

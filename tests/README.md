@@ -30,21 +30,21 @@ Roda o adaptador no caso B por 240 h (15/09 0 h a 24/09 23 h) com o limite de it
 Newton (`fasst.new_profile._MAXITER`) em 10, 20 e 50. Os critérios:
 - o mínimo da superfície em 23 e em 24/09 varia no máximo 0,1 °C entre os três limites;
 - a superfície só fica abaixo de 0 °C com o ar abaixo de 0 °C;
-- abaixo de 0,5 °C, ela não muda de uma hora para a outra mais que o ar + 1 °C;
+- abaixo de 0,5 °C, ela não muda de uma hora para a outra mais que o ar + 1 °C; a exceção é a hora
+  em que ela esfria e para em 0 °C (a água começando a congelar);
 - `theta` fica entre 0 e a porosidade (0,375);
 - com o limite 10, as horas em que o Newton aceitou algum subpasso sem convergir (saída
-  `n_nao_conv` do adaptador e da FMU) são exatamente as medidas: 17/09 2–3 h, 19/09 21–22 h,
-  23/09 7–9 h (gelo) e 24/09 6 h. Se uma mudança no FASST mudar essa lista, confira e atualize
+  `n_nao_conv` do adaptador e da FMU) são exatamente as medidas: 17/09 2–3 h, 19/09 21 h,
+  20/09 6 h e 24/09 6 h. Se uma mudança no FASST mudar essa lista, confira e atualize
   `NAO_CONVERGE`.
 
-Com o sinal antigo do calor latente, o teste falha: 23/09 ia a −4,19 / −3,24 / −7,40 °C e
-24/09 a −1,32 °C com o ar a +0,8 °C, e o Newton parava no limite de iterações em 23/09 7–9 h e
-24/09 6 h e 8 h. Com o sinal corrigido, os mínimos são −0,40 / −0,36 / −0,36 °C e
-+0,92 / +0,98 / +0,98 °C.
+Com o sinal antigo do calor latente (no código do PR #15), o teste falha: 23/09 ia a −4,19 / −3,24 /
+−7,40 °C e 24/09 a −1,32 °C com o ar a +0,8 °C, e o critério 3 pega os saltos de 23/09 7 h e de
+24/09 8 h.
 
 ## `testar_solucoes_conhecidas.py`: soluções conhecidas
 
-Vinte e um casos, cada um com alguns segundos a meio minuto. A docstring do script descreve cada caso e seu limite:
+Vinte e quatro casos, cada um com alguns segundos a meio minuto. A docstring do script descreve cada caso e seu limite:
 1. degrau de fluxo num meio semi-infinito (erfc);
 2. estado estacionário linear;
 3. avanço da frente de congelamento (Stefan);
@@ -62,15 +62,19 @@ Vinte e um casos, cada um com alguns segundos a meio minuto. A docstring do scri
 15 a 17. casos-limite do dossel: LAI → 0, fração de alta 0 e fração de alta 1;
 18. resistência da camada-limite das folhas do dossel;
 19. resistência estomática da rasteira (caso B) nunca abaixo de rsmin/LAI;
-20 e 21. folha seca com estômatos fechados sem receber calor latente além do orvalho (dossel e rasteira).
+20 e 21. folha seca com estômatos fechados sem receber calor latente além do orvalho (dossel e rasteira);
+22. convergência da rasteira sem gelo (no máximo 1 % dos subpassos sem convergir);
+23. a entalpia de uma coluna que congela cai o que saiu pelo topo (2 %);
+24. o congelamento não cria água, com o subpasso de 300 s.
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
-fluxo do fundo, para isolar a condução. Os casos 1, 4 a 10, 13 e 15 a 21 são FALHAS
+fluxo do fundo, para isolar a condução. Os casos 6, 7, 9, 10, 13, 15 a 21 e 23 são FALHAS
 ESPERADAS: documentam erros do código atual, achados nas Etapas 2 a 7 do pente fino. O script
 sai com 0 enquanto eles falham, e com 1 se um deles passar, para que a marcação seja retirada junto com a correção.
-Os casos 11, 12 e 14 eram falhas esperadas e passam desde as correções do dossel da Etapa 6.
-`--sinal-antigo` roda o caso 3 com o sinal do calor latente de antes do PR #7, e sai com 0 se
-o caso falhar, como deve: a frente vai 2 a 3 vezes mais fundo que Stefan.
+Os casos 1, 3, 4, 5 e 8 passam desde as correções da Fase 1 e da mudança de fase por entalpia, e
+os casos 11, 12 e 14 desde as correções do dossel da Etapa 6.
+`--sinal-antigo` roda o caso 3 com o calor latente ao contrário na mudança de fase (congelar esfria o
+nó) e sai com 0 se o caso falhar, como deve.
 
 ## `--passo`: FASST dividido = FASST inteiro
 
