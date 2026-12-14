@@ -12,3 +12,4 @@ jobs:
       - run: python -B tests/comparar_baseline_grayling.py --controle
       - run: python -B tests/comparar_baseline_grayling.py --passo
       - run: python -B tests/comparar_baseline_grayling.py
+      - run: python -B tests/testar_congelamento_grayling.py

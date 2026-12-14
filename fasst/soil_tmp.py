@@ -495,7 +495,11 @@ def soil_tmp(
                         (LHFUS + spheats(state.stt[i], d2i) * abs(state.stt[i] - TREF)) * rhoi
                         + (LHFUS + spheats(told[i], d2i) * abs(told[i] - TREF)) * dense(told[i], 0.0, d2i)
                     )
-                    rhsi = -rhsDi * (state.ice[i] - iceo[i])
+                    # Sign differs from the Fortran (-rhsDi): freezing must warm the node, as the
+                    # comment above, the WA branch below and the Jacobian term -rhsDi*lhs1 in B
+                    # all assume. With "-", the Newton loop drifts 0.25 K/iteration and stops at
+                    # maxiter when a node freezes (Grayling 23-24/09/1992, case B).
+                    rhsi = rhsDi * (state.ice[i] - iceo[i])
                     lhs1 = lhs5[i]
 
                 # water warming/cooling

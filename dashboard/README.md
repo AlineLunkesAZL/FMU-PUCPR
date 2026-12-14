@@ -78,7 +78,7 @@ Testes (cerca de 4 min, porque rodam o FASST de verdade com cache vazio):
 | Balanço de energia | radiação líquida (derivada), `SHeat`, `LHeat`, `CHeat`, `PHeat` e `Sum` do `.flx` |
 | Perfil no solo | mapas profundidade × tempo de temperatura e umidade (`.grd`) |
 | Comparação de cenários | até 3 cenários no mesmo gráfico e tabela com a diferença dos indicadores |
-| Validação | FASST-Python × FASST-Fortran nos casos oficiais A e B (648 h): máx. \|dif\|, RMSE, MBE, R² por variável |
+| Validação | FASST-Python × FASST-Fortran nos casos oficiais A e B até o 1º gelo do solo (A: 648 h; B: 199 h): máx. \|dif\|, RMSE, MBE, R² por variável |
 
 Todo gráfico traz a origem dos dados na legenda (FASST-Python, FASST-Fortran, FMU), tem
 download do CSV e exporta PNG pelo ícone de câmera.

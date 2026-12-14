@@ -1,4 +1,4 @@
-"""Testes contra a baseline do Grayling (casos A e B, 648 h).
+"""Testes contra a baseline do Grayling (casos A e B, 648 h; ate a 1a hora com gelo, ver abaixo).
 
     python -B tests/comparar_baseline_grayling.py              # adaptador da FMU x baseline
     python -B tests/comparar_baseline_grayling.py --passo      # FasstStep x baseline (dividido = inteiro)
@@ -19,6 +19,9 @@ Convencoes:
   deslocamento de serie, que so existe nos testes com fmpy.
 - contorno="fasst_original": fundo com 0,15 W/m2 + lencol freatico.
 - saidas gravadas em tests/saida/ (fora do git).
+- so compara ate a 1a hora com gelo na baseline (`antes_do_gelo`): dali em diante o calor
+  latente de congelamento tem o sinal corrigido em fasst/soil_tmp.py e o FASST-Python difere do
+  Fortran de proposito. Caso A: sem gelo, 648 h. Caso B: ate 23/09/1992 6h.
 """
 import csv
 import datetime
@@ -75,6 +78,14 @@ def ler_met(caminho):
         nomes = f.readline().split()
         f.readline()
         return [dict(zip(nomes, map(float, l.split()))) for l in f if l.strip()]
+
+
+def antes_do_gelo(caso):
+    """Numero de horas da baseline antes da 1a com gelo em algum no do .grd (todas, se nao houver)."""
+    cab, linhas = ler_csv(os.path.join(REF, f"2026-11-12-grayling-{caso}-grd.csv"))
+    it, ig = cab.index("time_s"), cab.index("Ice")
+    t_gelo = min((float(l[it]) for l in linhas if float(l[ig]) > 0), default=float("inf"))
+    return len({l[it] for l in linhas if float(l[it]) < t_gelo})
 
 
 def registro(m):
@@ -158,7 +169,8 @@ def primeira_divergencia(ref, obtido):
 def main(modo):
     falhou = False
     for caso in CASOS:
-        refs = {arq: ler_csv(os.path.join(REF, f"2026-11-12-grayling-{caso}-{arq}.csv"))
+        n = antes_do_gelo(caso)
+        refs = {arq: (lambda c: (c[0], c[1][:n]))(ler_csv(os.path.join(REF, f"2026-11-12-grayling-{caso}-{arq}.csv")))
                 for arq in CASOS[caso]["arquivos"]}
         tempos = [l[:5] for l in refs["fst"][1]]
         obtidos = refs if modo == "controle" else rodar(caso, tempos, modo)
@@ -167,7 +179,7 @@ def main(modo):
         cols = sum(len([c for c in obtidos[a][0] if c not in TEMPO]) for a in refs)
         if not divs:
             print(f"caso {caso} ({modo}): IGUAL A BASELINE ({cols} colunas em {', '.join(refs)}; "
-                  "na precisao impressa)")
+                  f"na precisao impressa; {n} h, antes do 1o gelo)")
             continue
         falhou = True
         arq, (k, col, esp, obt) = min(divs.items(), key=lambda x: x[1][0])

@@ -77,7 +77,8 @@ PT = {
     "materiais": {"SM": "SM: areia siltosa", "SP": "SP: areia mal graduada", "ML": "ML: silte",
                   "OL": "OL: silte orgânico", "PT": "PT: turfa"},
     "botao_rodar": "Rodar simulação",
-    "cenario_validado": "Cenário com referência: igual ao caso B validado contra o Fortran.",
+    "cenario_validado": "Cenário com referência: igual ao caso B, validado contra o Fortran até "
+                        "o 1º gelo do solo (23/09/1992 6h).",
     "fmu_params_ignorados": "A FMU ainda não expõe estes parâmetros, que foram ignorados: {lista}. "
                             "O resultado mostrado é o do caso B padrão.",
     "cenario_nao_validado": "Cenário alterado: não há referência do Fortran para estes parâmetros.",
@@ -156,7 +157,9 @@ PT = {
     "temp_dia_titulo": "Dia em destaque: {dia}",
     "eixo_hora": "Hora do dia",
     "ref_fortran_ok": "Círculos vazados: FASST-Fortran (ref_*.csv do repositório), disponível "
-                      "porque este é o cenário validado. Eles caem sobre as curvas do Python.",
+                      "porque este é o cenário validado. Eles caem sobre as curvas do Python e "
+                      "param em 23/09/1992 6h: dali em diante o solo congela e o Python corrige o "
+                      "sinal do calor latente de congelamento, que o Fortran tem trocado.",
     "ref_fortran_nao": "Sem referência do Fortran para este cenário (parâmetros alterados).",
     "ref_energyplus": "Comparação com EnergyPlus: indisponível. O repositório não tem simulação "
                       "do EnergyPlus. Seria necessário rodar o modelo de cobertura verde do "
@@ -220,7 +223,10 @@ PT = {
     "val_titulo": "Validação: FASST-Python × FASST-Fortran",
     "val_texto": "Casos oficiais do repositório (fassti.inp sem edição), janela de 648 h (15/09 a "
                  "11/10/1992), comparados com os `ref_*.csv` do Fortran compilado. Os CSVs do "
-                 "Fortran têm 2 a 5 casas decimais; diferença 0 significa igual nessa precisão.",
+                 "Fortran têm 2 a 5 casas decimais; diferença 0 significa igual nessa precisão. "
+                 "A comparação vai até o 1º gelo do solo: no caso B, 199 h (até 23/09/1992 6h); "
+                 "o caso A não congela na janela. Depois dele o Python corrige o sinal do calor "
+                 "latente de congelamento (fasst/soil_tmp.py) e diverge do Fortran de propósito.",
     "val_caso_A": "Caso A: solo nu (2 m de areia SP)",
     "val_caso_B": "Caso B: grama curta sobre 2 m de areia SP",
     "val_rodar": "Rodar caso {caso} (~{min:.0f} min)",
