@@ -84,6 +84,28 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    Sij). Com LAI ou fração 0 o dossel continua ligado: perde o calor sensível e o latente, que
    escalam com eles, mas continua irradiando e esfria sem limite (Etapa 6).
 
+18. Camada-limite das folhas do dossel. canopy_moist (module_canopy.py:1395) usa
+   cf = 1 + 0,3/U, sem o 0,01 do coeficiente de Deardorff (1978), Cf = 0,01·(1 + 0,3/U), que
+   module_lowveg.py:242 tem. A resistência 1/(cf·U) deve ficar em dezenas de s/m. FALHA
+   ESPERADA: fica entre 0,25 e 3 s/m, e o coeficiente de calor sensível da folhagem chega a
+   ~3000 W/m²K (Etapa 7 do pente fino).
+19. Estômatos da rasteira (caso B). A resistência estomática não pode ficar abaixo de
+   rsmin/LAI. FALHA ESPERADA: module_lowveg.py:287-296 compara a umidade das raízes, ponderada
+   por rk, com a soma do ponto de murcha e da capacidade de campo de todos os nós, sem peso; f2
+   fica 0, e com f2 = 0 o código deixa a resistência em 0 (estômatos abertos ao máximo), onde
+   o IFS a leva ao infinito. Fica 0 nas 24 h. O dossel usa a mesma conta
+   (module_canopy.py:1350-1366). Muda o caso B: precisa de decisão do grupo (Etapa 7).
+20. Folha seca do dossel com estômatos fechados. Sem orvalho possível (folha mais quente que
+   o ar), ela não pode receber calor latente. FALHA ESPERADA: canopy_moist calcula o fluxo como
+   (q_af − rpp·q_sat) (module_canopy.py:1453); com rpp = 0 sobra q_af, e a folha recebe
+   condensação do ar sem limite, até 8·10⁴ W/m² (o dossel fica a ~50 °C por dois dias depois
+   da chuva da hora 50). O próprio q_af do código (d1 = 1 − 0,65·sigfhi·(1 − rpp)) supõe o
+   fluxo rpp·(q_af − q_sat), a forma de Deardorff; com ela, passa (Etapa 7).
+21. Folha da rasteira com estômatos fechados (caso B). O mesmo que o caso 20, no sflux da
+   folha (sflux.py:487, lh·(q_af − r1·q_sat) com r1 = rpp): o latente recebido não pode passar
+   do que o orvalho permite, lh·(q_af − q_sat). FALHA ESPERADA: passa em 94 W/m² nas primeiras
+   36 h. Muda o caso B: precisa de decisão do grupo (Etapa 7).
+
 Uma FALHA ESPERADA documenta um erro do código atual sem deixar o CI vermelho. Se o teste
 passar a valer (alguém corrigiu o erro), o script acusa, para que a marcação seja retirada.
 
@@ -492,6 +514,71 @@ def teste_interceptacao():
                 f"(até {obs['chuva'] * 1e3:.3f} mm) o esperado seria {obs['esperado'] * 1e3:.4f} mm")
 
 
+def _alta_sondada(horas):
+    """Roda a alta (dossel da Etapa 1) guardando entradas e saídas de cada chamada de canopy_moist."""
+    import fasst.module_canopy as mc
+    orig, chamadas = mc.canopy_moist, []
+
+    def cm(state, ncsnow, lai, x, ful, rh_prof, tai):
+        r = orig(state, ncsnow, lai, x, ful, rh_prof, tai)
+        chamadas.append((x.copy(), tai.copy(), r))
+        return r
+    mc.canopy_moist = cm
+    try:
+        _dossel("alta", horas=horas)
+    finally:
+        mc.canopy_moist = orig
+    return chamadas
+
+
+def teste_camada_limite_folha():
+    ra = [float(r[4][i]) for _, _, r in _alta_sondada(24) for i in (1, 2, 3) if r[4][i] > 0]
+    ok = min(ra) >= 5.0
+    return ok, (f"alta, 24 h: resistência da camada-limite das folhas de {min(ra):.2f} a {max(ra):.2f} s/m "
+                f"(Deardorff: 1/(0,01·(U + 0,3)), dezenas de s/m; limite 5)")
+
+
+def teste_estomatos_rasteira():
+    razao = []
+
+    def lv(st, dmet):
+        if st.lail > 1e-6 and st.ftemp > TREF:
+            razao.append(float(st.rsl) * st.lail / float(st.veg_prp[st.vegl_type, 1]))
+    _rasteira_sondada(24, sonda_lv=lv)
+    ok = min(razao) >= 0.5
+    return ok, (f"rasteira (caso B), 24 h: resistência estomática / (rsmin/LAI) de {min(razao):.3g} a "
+                f"{max(razao):.3g} (não pode ficar abaixo de ~1; limite 0,5); {sum(r == 0 for r in razao)} de "
+                f"{len(razao)} chamadas com resistência 0")
+
+
+def teste_folha_fechada_dossel():
+    le = [float(r[5][i]) * 2.45e6 for x, tai, r in _alta_sondada(56) for i in (1, 2, 3)
+          if r[4][i] > 0 and r[4][i] / (r[4][i] + r[3][i]) < 1e-3 and r[11][i] <= 0.0 and x[i] > tai[i]]
+    ok = max(le, default=0.0) <= 5.0
+    return ok, (f"alta, 56 h: folha seca, estômatos fechados e mais quente que o ar ({len(le)} casos): "
+                f"latente recebido até {max(le, default=0.0):.3g} W/m² (sem orvalho possível; limite 5)")
+
+
+def teste_folha_fechada_rasteira():
+    import fasst.surfenergy as sfe
+    orig, excesso = sfe.sflux, []
+
+    def sf(state, vflag, *a):
+        r = orig(state, vflag, *a)
+        if vflag == 1 and a[18] < 1e-3:                  # folha da rasteira com rpp ~ 0
+            orvalho = max(0.0, a[12] * (a[13] - a[14]))  # lh·(q_af − q_sat): o que o orvalho permite
+            excesso.append(r.lhw - orvalho)
+        return r
+    sfe.sflux = npm.sflux = sf
+    try:
+        _rasteira_caso_b(36)
+    finally:
+        sfe.sflux = npm.sflux = orig
+    ok = max(excesso, default=0.0) <= 5.0
+    return ok, (f"rasteira (caso B), 36 h: folha com estômatos fechados ({len(excesso)} chamadas): latente "
+                f"recebido acima do orvalho até {max(excesso, default=0.0):.3g} W/m² (limite 5)")
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, False), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, False), ("5 princípio do máximo", teste_maximo, False),
@@ -506,7 +593,11 @@ TESTES = [("1 erfc", teste_erfc, False), ("2 linear", teste_linear, True), ("3 S
           ("14 Beer-Lambert da difusa", teste_beer_lambert_difusa, True),
           ("15 limite LAI → 0", teste_limite_lai0, False),
           ("16 limite fração de alta 0", teste_limite_fracao0, False),
-          ("17 limite fração de alta 1", teste_limite_fracao1, False)]
+          ("17 limite fração de alta 1", teste_limite_fracao1, False),
+          ("18 camada-limite da folha do dossel", teste_camada_limite_folha, False),
+          ("19 estômatos da rasteira", teste_estomatos_rasteira, False),
+          ("20 folha fechada do dossel", teste_folha_fechada_dossel, False),
+          ("21 folha fechada da rasteira", teste_folha_fechada_rasteira, False)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
