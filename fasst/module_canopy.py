@@ -621,7 +621,8 @@ def kernal(max_thetar, max_thetak, nthetar, nthetak):
             else:
                 phi_prime = math.acos(-(1.0 / math.tan(thetak[j])) * (1.0 / math.tan(thetar[i])))
                 fk[i, j] = f1 * cosr[i] * math.cos(thetak[j]) * (phi_prime - PI * 0.5 - math.tan(phi_prime))
-            fk[i, j] = fk[i, j] * f1                        # ajuste p/ bater com o relatório SWOE
+            # O Fortran multiplicava aqui por mais 2/pi ("ajuste p/ bater com o relatório SWOE"). Com ele
+            # e o passo de mean_proj, G das folhas esféricas dava 0,20 em vez de 0,5 (pente fino, Etapa 6).
             fk[i, j] = _anint(fk[i, j], 20)
 
     return thetar, sinr, cosr, thetak, fk
@@ -676,7 +677,7 @@ def mean_proj(num_layers, max_thetak, max_thetar, nthetar, nthetak, fk, f):
     g_bar = np.zeros((num_layers + 1, max_thetar + 1))
     integrand = np.zeros((num_layers + 1, max_thetar + 1, MAXTK + 1))
 
-    h = 1.0 / nthetak
+    h = 0.5 * PI / nthetak      # thetak vai de 0 a pi/2; no Fortran, h = 1/nthetak (G 2/pi menor)
 
     for i in range(1, num_layers + 1):
         for j in range(1, nthetar + 2):
@@ -722,7 +723,8 @@ def gap_prob(num_layers, max_thetar, nthetar, lai, sai, clump, g_bar, cosr):
             t1 = _fdiv((lai[i] + sai[i]) * clmp[i] * g_bar[i, j], cosr[j])
             if abs(t1) > 50.0:
                 t1 = _fdiv(1.1 * (lai[i] + sai[i]) * clmp[i] * g_bar[i, j], cosr[j - 1])
-            t1 = min(1.0, t1)
+            # O Fortran limitava aqui t1 a 1 (transmissão de cada camada >= e^-1), contra Beer-Lambert:
+            # com G correto, a difusa do dossel da alta saía 20 % acima (pente fino, Etapa 6).
             po[i, j] = math.exp(-t1)
             po[i, j] = _anint(po[i, j], 20)
 
@@ -840,7 +842,10 @@ def smatrix(num_layers, max_thetar, nthetar, sinr, cosr, Fijr):
             Sij[i, j] = PI * h * (0.5 * (integrand[i, j, 1] + integrand[i, j, nthetar + 1]) + sumf)
             Sij[i, j] = _anint(Sij[i, j], 20)
 
-    return Sij
+    # fmatrix grava Fijr[fonte, destino] (a linha do céu soma 1, a de cada camada 2: as duas faces),
+    # e radiosity, feval e output leem Sij[destino, fonte]. No Fortran a matriz saía sem transpor,
+    # e a radiação não fechava: o dossel absorvia 1,5 vez a solar incidente (pente fino, Etapa 6).
+    return Sij.T.copy()
 
 
 # ---------------------------------------------------------------------------
