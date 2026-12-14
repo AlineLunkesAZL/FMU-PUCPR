@@ -18,15 +18,14 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
 3. Patamar de Stefan. Solo nu a +2 °C sob ar a −10 °C, sem sol. A frente de congelamento,
    entre o nó congelado mais fundo e o seguinte, tem de conter a posição de Stefan
    X = √(2·k_f·∫(0 − T_sup)dt / (ρ_w·L·θ)), com k_f e θ do próprio modelo e uma folga de 25 %.
-   Se o calor latente tiver o sinal errado (o sinal antigo, de antes do PR #7), a frente avança
-   2 a 3 vezes mais depressa e o teste falha. Rode com --sinal-antigo para ver.
+   Se o calor latente tiver o sinal errado (congelar esfriar o nó, como antes do PR #7), o teste
+   tem de falhar. Rode com --sinal-antigo para ver.
 4. Resfriamento só por LW. Sem sol, sem vento e com ar seco: a variação da entalpia da coluna
    tem de seguir o saldo de onda longa (até 11 %), e o sensível mais o latente têm de ser pequenos.
    A entalpia usa os volumes de controle do soil_tmp (delzs, e o espaçamento inteiro no topo).
    Passa desde as correções B1 e B11.
 5. Princípio do máximo. No caso 3, nenhum nó pode passar de max(T0, T_ar).
-   FALHA ESPERADA: hoje um nó vai a +14 °C na hora 72 (Etapa 2 do pente fino). Com a correção
-   do teste 1, isso some, mas na 1ª hora os vizinhos da superfície ainda vão a +3,06 °C.
+   Passa desde a mudança de fase por entalpia (B2/B4), com o subpasso de 300 s e com o de 42 s (D1).
 
 6. Capacidade térmica da rasteira (caso B). A folhagem é um nó do perfil (`VG`) com Δz = altura
    da folhagem e ρc = sigfl·SPHVEG·ρ_água (th_param.py:430-432). Ela pode guardar no máximo
@@ -125,7 +124,6 @@ from fasst.fasst_step import FasstStep, LowVegetation  # noqa: E402
 
 SIGMA = 5.67e-8
 RHO_W, RHO_GELO = 1000.0, 917.0
-ANCORA_SINAL = "(Grayling 23-24/09/1992, case B).\n                    rhsi = rhsDi * (state.ice[i] - iceo[i])"
 ANCORA_QB = "qb = 2.0 * 7.5e-2"
 BASE = ler_met(MET)[0]
 
@@ -145,7 +143,7 @@ def _soil_tmp_modificado(nome, trocas):
 @contextlib.contextmanager
 def trocar(**novos):
     """Troca atributos de fm/npm só dentro do bloco."""
-    alvos = {"soil_tmp": fm, "th_param": fm, "flow_param": fm, "soil_moisture": fm, "surfenergy": npm}
+    alvos = {"soil_tmp": fm, "th_param": fm, "flow_param": fm, "soil_moisture": fm, "surfenergy": npm, "_mudar_fase": npm}
     antigos = {k: getattr(alvos[k], k) for k in novos}
     try:
         for k, v in novos.items():
@@ -246,12 +244,22 @@ def teste_linear():
                 f"afastamento do perfil linear no fim = {lin:.3f} K")
 
 
+def _latente_invertido():
+    """npm._mudar_fase com o calor latente ao contrario: congelar esfria o no em vez de aquece-lo (o erro de
+    sinal de antes do PR #7, agora na mudanca de fase por entalpia)."""
+    certo = npm._mudar_fase
+
+    def errado(st, *a):
+        antes = {i: float(st.stt[i]) for i in range(1, st.nnodes + 1)}
+        certo(st, *a)
+        for i, t in antes.items():
+            st.stt[i] = 2.0 * t - st.stt[i]
+
+    return errado
+
+
 def _congelar(horas, sinal_antigo=False):
-    troca = {}
-    if sinal_antigo:
-        mod = _soil_tmp_modificado("fasst._st_sinal_antigo",
-                                   [(ANCORA_SINAL, ANCORA_SINAL.replace("rhsi = rhsDi", "rhsi = -rhsDi"))])
-        troca["soil_tmp"] = mod.soil_tmp
+    troca = {"_mudar_fase": _latente_invertido()} if sinal_antigo else {}
     T0, TA, regs = 2.0, -10.0, []
     with trocar(**troca):
         m = modelo([(0.0, T0), (2.0, T0)], 0.3, TA)
@@ -574,9 +582,49 @@ def teste_folha_fechada_rasteira():
                 f"recebido acima do orvalho até {max(excesso, default=0.0):.3g} W/m² (limite 5)")
 
 
+def teste_entalpia_congelamento():
+    """B2/B4: coluna fechada que perde 50 W/m2 pelo topo e congela; a entalpia (sensivel + gelo) tem de cair
+    exatamente o que saiu."""
+    K, C, Q = 1.0, 2.0e6, -50.0
+    with trocar(**nucleo_conducao(K, C, Q, 0.0)):
+        m = modelo([(0.0, 1.0), (2.0, 1.0)], 0.3, 1.0)
+        for k in range(48):
+            m.step(None if k == 0 else forcante(k, 1.0))
+            if k == 0:
+                H0 = entalpia(m.state)
+        st = m.state
+        razao = (entalpia(st) - H0) / (Q * 3600.0 * 47)
+        gelo = sum(1 for i in range(1, st.nnodes + 1) if st.ice[i] > 1e-6)
+    ok = abs(razao - 1.0) <= 0.02 and gelo > 0       # hoje 1,027 (era 3,78): causa da sobra nao confirmada
+    return ok, f"47 h: ΔH/∫q = {razao:.3f} (limite 1 ± 0,02); {gelo} nós com gelo"
+
+
+def teste_agua_no_congelamento():
+    """B2/B4: coluna de solo congelando 48 h sem chuva, com o subpasso forçado em 300 s: não pode ganhar água,
+    água + gelo não passa da porosidade e o solver de água converge."""
+    m = modelo([(0.0, 2.0), (2.0, 2.0)], 0.3, -10.0)
+
+    def massa(st):
+        n = st.nnodes
+        dz = [float(st.delzs[i]) for i in range(1, n)] + [float(st.nz[n] - st.nz[n - 1])]
+        return sum(dz[j] * (1000.0 * float(st.soil_moist[j + 1]) + RHO_GELO * float(st.ice[j + 1])) for j in range(n))
+
+    for k in range(48):
+        m.state.deltati, m.state.stepi = 300.0, 12
+        m.step(None if k == 0 else forcante(k, -10.0))
+        if k == 0:
+            m0 = massa(m.state)
+    st = m.state
+    dm = massa(st) - m0
+    cheio = max(float(st.soil_moist[i] + st.ice[i] - st.nsoilp[i, 24]) for i in range(1, st.nnodes + 1))
+    nc = len(m.fm.profile.nao_convergidos)
+    ok = -5.0 <= dm <= 0.5 and cheio <= 1e-3 and nc <= 0.01 * 48 * 12
+    return ok, f"Δágua = {dm:+.1f} kg/m² (limite −5 a +0,5); água+gelo − porosidade = {cheio:+.3f}; não convergidos {nc}/576"
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
-          ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, False),
+          ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
           ("6 capacidade da folhagem", teste_capacidade_folhagem, False),
           ("7 volume do nó de superfície", teste_volume_no_superficie, False),
           ("8 subpasso estável", teste_subpasso_estavel, False),
@@ -592,7 +640,9 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("18 camada-limite da folha do dossel", teste_camada_limite_folha, False),
           ("19 estômatos da rasteira", teste_estomatos_rasteira, False),
           ("20 folha fechada do dossel", teste_folha_fechada_dossel, False),
-          ("21 folha fechada da rasteira", teste_folha_fechada_rasteira, False)]
+          ("21 folha fechada da rasteira", teste_folha_fechada_rasteira, False),
+          ("23 entalpia no congelamento", teste_entalpia_congelamento, False),
+          ("24 água no congelamento", teste_agua_no_congelamento, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

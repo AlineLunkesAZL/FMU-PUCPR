@@ -9,7 +9,8 @@ Roda o adaptador da FMU de 15/09 0h a 24/09 23h (240 h) com o limite de iteracoe
    uma temperatura fisica nao pode depender do limite de iteracoes;
 2. a superficie so fica abaixo de 0 C em hora com o ar abaixo de 0 C;
 3. de uma hora para a outra, com a superficie abaixo de 0,5 C em alguma das duas, ela nao muda
-   mais que a variacao do ar + 1 C (sem salto que o clima nao explique);
+   mais que a variacao do ar + 1 C (sem salto que o clima nao explique). Excecao: a hora em que
+   ela esfria e para em 0 C, o patamar da agua comecando a congelar;
 4. theta fica entre 0 e a porosidade do solo SP (0,375);
 5. com maxiter 10, as horas em que o Newton do perfil aceitou algum subpasso sem convergir
    (saida `n_nao_conv` do adaptador > 0) sao exatamente as medidas em NAO_CONVERGE. Se uma
@@ -34,8 +35,8 @@ from fasst_adaptador import FasstAdaptador  # noqa: E402
 HORAS = 240
 DIAS = {267: "23/09", 268: "24/09"}
 POROSIDADE = 0.375
-# (dia juliano, hora) com n_nao_conv > 0, medido com maxiter 10 (depois de B11)
-NAO_CONVERGE = [(261, 2), (261, 3), (263, 21), (267, 6), (267, 7), (267, 9)]
+# (dia juliano, hora) com n_nao_conv > 0, medido com maxiter 10 (depois de B2/B4)
+NAO_CONVERGE = [(261, 2), (261, 3), (263, 21), (268, 8)]
 
 
 def rodar(maxiter):
@@ -65,7 +66,8 @@ def main():
         if t < 0 and ar >= 0:
             falhas.append(f"2) dia {d} {h}h: superficie {t:+.2f} C com o ar a {ar:+.1f} C")
     for (d0, h0, t0, a0, *_), (d1, h1, t1, a1, *_) in zip(s, s[1:]):
-        if min(t0, t1) < 0.5 and abs(t1 - t0) > abs(a1 - a0) + 1.0:
+        parou_em_zero = t1 < t0 and abs(t1) < 0.01
+        if min(t0, t1) < 0.5 and abs(t1 - t0) > abs(a1 - a0) + 1.0 and not parou_em_zero:
             falhas.append(f"3) dia {d1} {h1}h: superficie {t0:+.2f} -> {t1:+.2f} C, ar {a0:+.1f} -> {a1:+.1f} C")
     for d, h, _, _, th, _ in s:
         if not 0.0 <= th <= POROSIDADE:
