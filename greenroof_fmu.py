@@ -48,6 +48,8 @@ SAIDAS = {
     "theta":   (0.117,  "Umidade volumetrica da superficie do substrato [m3/m3]"),
     "LE":      (0.0,    "Fluxo de calor latente do solo, >0 = evaporacao [W/m2]"),
     "T_folha": (290.41, "Temperatura da vegetacao baixa [K]"),
+    "n_nao_conv": (0.0, "Subpassos do FASST, neste passo, aceitos sem o Newton do perfil "
+                        "convergir; > 0 = resultado do passo suspeito [-]"),
 }
 # fixos, como no fassti.inp do Grayling
 FIXOS = dict(mgap=2, gwl=-1.0, frozen=100, mstflag=1, vitd_index=1, iheight=2.0,

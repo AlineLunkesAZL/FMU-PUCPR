@@ -62,6 +62,7 @@ O perfil tem no mínimo 2 m: o `initprofile` ainda não usa as opções de malha
 | `theta` | m³/m³ | `fst.Grmoistv` | m³/m³ | igual | A, B |
 | `LE` | W/m² | `flx.LHeat` | W/m² | `LHeat = −LE` (no `flx`, positivo = para a superfície; `LE > 0` = evaporação) | A, B |
 | `T_folha` | K | `vgt.LVegTmp` | K | igual | B (em A vale 9999, sem vegetação) |
+| `n_nao_conv` | – | não está na baseline: contador `NewProfileState.saidas_newton` | – | subpassos do passo aceitos sem o Newton do perfil convergir; > 0 = passo suspeito | A, B |
 
 A `FasstStep` devolve mais saídas (`FasstStep.OUTPUTS`, com os nomes da baseline): todas são
 comparadas no teste `--passo`. Para virar saída da FMU, uma delas entra em `SAIDAS` de

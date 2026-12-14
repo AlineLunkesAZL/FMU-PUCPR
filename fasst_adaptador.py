@@ -43,6 +43,7 @@ class FasstAdaptador:
         self.inicio = inicio
         self.m = None          # FasstStep, montada no 1o passo (precisa do dt e do 1o registro)
         self.k = 0             # passos ja dados
+        self.nc = 0            # subpassos aceitos sem convergir, acumulado ate o passo anterior
 
     def _registro(self, dt, T_ar, UR, G_sol, L_ceu, vento, chuva, p_atm):
         t = self.inicio + datetime.timedelta(seconds=self.k * dt)
@@ -61,7 +62,9 @@ class FasstAdaptador:
     def passo(self, dt, T_ar, UR, G_sol, L_ceu, vento, chuva, p_atm):
         """Entradas em SI: T_ar [K], UR [0-1], G_sol e L_ceu [W/m2], vento [m/s],
         chuva [kg/(m2 s)], p_atm [Pa]. Devolve T_sub [K], theta [m3/m3], LE [W/m2, >0 =
-        evaporacao], T_folha [K] e a data do registro (Year, JD, Hr, M)."""
+        evaporacao], T_folha [K], n_nao_conv (subpassos do FASST, neste passo, em que o Newton
+        do perfil saiu sem convergir; ver NewProfileState.saidas_newton) e a data do registro
+        (Year, JD, Hr, M)."""
         r = self._registro(dt, T_ar, UR, G_sol, L_ceu, vento, chuva, p_atm)
         if self.m is None:
             p = dataclasses.replace(self.params, timstep=dt / 3600.0)
@@ -70,6 +73,8 @@ class FasstAdaptador:
         else:
             s = self.m.step(r, dt_hours=dt / 3600.0)
         self.k += 1
+        nc = sum(self.m.fm.profile.saidas_newton[1:])
+        nc, self.nc = nc - self.nc, nc
         return dict(T_sub=s["Grtemp"], theta=s["Grmoistv"], LE=-s["LHeat"],
-                    T_folha=s["LVegTmp"],
+                    T_folha=s["LVegTmp"], n_nao_conv=float(nc),
                     Year=s["Year"], JD=s["JD"], Hr=s["Hr"], M=s["M"])

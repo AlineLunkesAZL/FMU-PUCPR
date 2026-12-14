@@ -205,13 +205,15 @@ the source. So today: if the profile fails to converge within
 ``maxiter = 10`` iterations, the Fortran silently accepts the last computed
 state and moves on -- no exception, no warning, no counter.
 
-Per the user's explicit instruction for this transcription pass ("mantenha
-a fidelidade do código original, deixando futuras melhorias para outra
-etapa"), this is decided explicitly here, not by omission: **the silence
-is replicated.** No ``logging.warning``, no counter, no exception is added
-for non-convergence at ``iter >= maxiter``. Reintroducing that log (or
-adding a Python-native diagnostic) is left as an open, explicitly-deferred
-decision for a later phase (transcription-doc PENDENCIAS).
+The transcription first replicated that silence. It is no longer silent,
+but the behaviour is unchanged: the last state is still accepted, with no
+exception and no warning. Only a counter was added. After each inner loop
+``save.saidas_newton[iflag] += 1``, one count per sub-step: index 0 = the
+loop condition was met (converged), 1 = maxiter, 2..7 = the heuristics
+above, all of which ``break`` with the error still above tolerance.
+``sum(saidas_newton[1:])`` is the number of sub-steps accepted without
+converging. The counter only observes: no output changes. (The
+"transcription-doc PENDENCIAS" item that deferred this is now outdated.)
 
 Point 4 -- ``iflag``: two unrelated meanings, one name
 ------------------------------------------------------------
@@ -548,6 +550,9 @@ class NewProfileState:
     x1: np.ndarray = field(default_factory=lambda: _reals(4))
     x: np.ndarray = field(default_factory=lambda: _reals2(14, _NODESZ))
     stcalc: np.ndarray = field(default_factory=lambda: _reals(_NODESZ))
+    # not in the Fortran: sub-steps per inner-loop exit (index = iflag, 0 = converged).
+    # See module docstring, point 3.
+    saidas_newton: list = field(default_factory=lambda: [0] * 8)
 
 
 @dataclass
@@ -1916,6 +1921,7 @@ def new_profile(
                         iflag = 7
                         break
         # END OF INNER ITERATION LOOP -----------------------------------------
+        save.saidas_newton[iflag] += 1          # only counts; see docstring, point 3
 
         # -- soil profile final check for this sub-step (lines 1518-1564) -----
         if ii == state.step:
