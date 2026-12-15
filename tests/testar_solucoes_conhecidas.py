@@ -341,9 +341,18 @@ def teste_capacidade_folhagem():
 
 
 def teste_volume_no_superficie():
-    st, n = _rasteira_caso_b()
-    z = lambda i: float(st.nz[i])  # noqa: E731
-    usado, fisico = 0.5 * (z(n + 1) - z(n - 1)), 0.5 * (z(n) - z(n - 1))
+    """C4: o volume que o soil_tmp recebe para o nó de cima do solo (delzt) é o da metade de baixo."""
+    visto = {}
+    original = fm.soil_tmp
+
+    def sonda(st, *a, **k):
+        visto["zt"], visto["delzt"] = [float(x) for x in a[12]], [float(x) for x in a[13]]
+        return original(st, *a, **k)
+
+    with trocar(soil_tmp=sonda):
+        st, n = _rasteira_caso_b(2)
+    zt, delzt = visto["zt"], visto["delzt"]
+    usado, fisico = delzt[n], 0.5 * (zt[n] - zt[n - 1])
     ok = usado <= fisico + 1e-9
     return ok, (f"nó de cima do solo: Δz usado {usado:.4f} m, metade da distância ao nó de baixo {fisico:.4f} m; "
                 f"capacidade {float(st.grspheat[n]) * usado:.3g} contra {float(st.grspheat[n]) * fisico:.3g} J/m²K")
