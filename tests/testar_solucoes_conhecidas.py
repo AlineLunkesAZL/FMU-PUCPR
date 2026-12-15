@@ -358,6 +358,25 @@ def teste_volume_no_superficie():
                 f"capacidade {float(st.grspheat[n]) * usado:.3g} contra {float(st.grspheat[n]) * fisico:.3g} J/m²K")
 
 
+def teste_volumes_do_fundo():
+    """B8: o no do fundo do solo e fronteira; seu volume e metade da distancia ao vizinho. A soma dos volumes
+    do solo (nos 1 a nnodes-1, mais a metade de baixo do no de cima) tem de dar a profundidade da coluna."""
+    visto = {}
+    original = fm.soil_tmp
+
+    def sonda(st, *a, **k):
+        visto["zt"], visto["delzt"] = [float(x) for x in a[12]], [float(x) for x in a[13]]
+        return original(st, *a, **k)
+
+    with trocar(soil_tmp=sonda):
+        st, n = _rasteira_caso_b(2)
+    zt, delzt = visto["zt"], visto["delzt"]
+    soma, coluna = sum(delzt[1:n + 1]), zt[n] - zt[1]
+    ok = abs(soma - coluna) <= 1e-6
+    return ok, (f"volumes do solo somam {soma:.4f} m numa coluna de {coluna:.4f} m "
+                f"(fundo {delzt[1]:.4f} m, metade da distância ao vizinho {0.5 * (zt[2] - zt[1]):.4f} m)")
+
+
 def teste_subpasso_estavel():
     st, n = _rasteira_caso_b(1)
     lim = min(0.45 * float(st.delzs[i]) ** 2 * float(st.grspheat[i]) / float(st.grthcond[i])
@@ -647,6 +666,7 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
           ("6 capacidade da folhagem", teste_capacidade_folhagem, False),
           ("7 volume do nó de superfície", teste_volume_no_superficie, False),
+          ("8b volumes do fundo", teste_volumes_do_fundo, False),
           ("8 subpasso estável", teste_subpasso_estavel, True),
           ("9 evaporação remove água", teste_evaporacao_remove_agua, False),
           ("10 interceptação", teste_interceptacao, False),
