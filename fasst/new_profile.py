@@ -1467,6 +1467,10 @@ def new_profile(
             else:
                 delzt[i] = 5e-1 * (zt[i + 1] - zt[i - 1])
             delzt[i] = _round18(delzt[i])
+        elif i == 1:
+            # B8 (pente fino, Etapa 2): o no do fundo e fronteira; seu volume e a metade da distancia
+            # ao vizinho (delzs guarda a distancia inteira, que o criterio de estabilidade usa).
+            delzt[i] = _round18(5e-1 * (zt[i + 1] - zt[i]))
         else:
             delzt[i] = _round18(state.delzs[i])
 
