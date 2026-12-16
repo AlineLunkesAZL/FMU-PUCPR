@@ -174,9 +174,10 @@ def prof(st, i):
 
 
 def entalpia(st):
-    """Entalpia da coluna com os volumes que o soil_tmp usa: delzs, e o espaçamento inteiro no topo."""
+    """Entalpia da coluna com os volumes que o soil_tmp usa: delzs, e meio espaçamento no fundo e no topo (B8, C4)."""
     n = st.nnodes
-    dz = [float(st.delzs[i]) for i in range(1, n)] + [float(st.nz[n] - st.nz[n - 1])]
+    dz = [float(st.delzs[i]) for i in range(1, n)] + [0.5 * float(st.nz[n] - st.nz[n - 1])]
+    dz[0] *= 0.5
     return sum(dz[j] * (float(st.grspheat[j + 1]) * (float(st.stt[j + 1]) - TREF)
                         - RHO_GELO * LHFUS * float(st.ice[j + 1])) for j in range(n))
 
