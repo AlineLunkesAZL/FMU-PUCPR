@@ -1458,11 +1458,19 @@ def new_profile(
         if i > ntemp:
             delzt[i] = 0.0
         elif nnodes <= i <= ntemp:
-            if i == ntemp:
+            if i == nnodes == ntemp:
+                # B8 (pente fino, Etapa 2): com solo nu o no de cima e a superficie; seu volume e a metade
+                # da distancia ao vizinho. Com folhagem acima (C4) segue como no original, ate a Fase 4.
+                delzt[i] = 5e-1 * (zt[i] - zt[i - 1])
+            elif i == ntemp:
                 delzt[i] = zt[i] - zt[i - 1]
             else:
                 delzt[i] = 5e-1 * (zt[i + 1] - zt[i - 1])
             delzt[i] = _round18(delzt[i])
+        elif i == 1:
+            # B8 (pente fino, Etapa 2): o no do fundo e fronteira; seu volume e a metade da distancia
+            # ao vizinho (delzs guarda a distancia inteira, que o criterio de estabilidade usa).
+            delzt[i] = _round18(5e-1 * (zt[i + 1] - zt[i]))
         else:
             delzt[i] = _round18(state.delzs[i])
 
