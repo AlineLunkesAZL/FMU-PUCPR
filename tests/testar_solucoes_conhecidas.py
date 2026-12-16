@@ -359,22 +359,27 @@ def teste_volume_no_superficie():
 
 
 def teste_volumes_do_fundo():
-    """B8: o no do fundo do solo e fronteira; seu volume e metade da distancia ao vizinho. A soma dos volumes
-    do solo (nos 1 a nnodes-1, mais a metade de baixo do no de cima) tem de dar a profundidade da coluna."""
-    visto = {}
+    """B8: fundo e topo do solo sao fronteiras; a soma dos volumes dos nos 1 a nnodes tem de dar a
+    profundidade da coluna, com solo nu (caso A, o no de cima e o ntemp) e com rasteira (caso B)."""
+    met = ler_met(MET)
     original = fm.soil_tmp
+    ok, partes = True, []
+    for caso in "AB":
+        visto = {}
 
-    def sonda(st, *a, **k):
-        visto["zt"], visto["delzt"] = [float(x) for x in a[12]], [float(x) for x in a[13]]
-        return original(st, *a, **k)
+        def sonda(st, *a, **k):
+            visto["zt"], visto["delzt"] = [float(x) for x in a[12]], [float(x) for x in a[13]]
+            visto["n"] = int(st.nnodes)
+            return original(st, *a, **k)
 
-    with trocar(soil_tmp=sonda):
-        st, n = _rasteira_caso_b(2)
-    zt, delzt = visto["zt"], visto["delzt"]
-    soma, coluna = sum(delzt[1:n + 1]), zt[n] - zt[1]
-    ok = abs(soma - coluna) <= 1e-6
-    return ok, (f"volumes do solo somam {soma:.4f} m numa coluna de {coluna:.4f} m "
-                f"(fundo {delzt[1]:.4f} m, metade da distância ao vizinho {0.5 * (zt[2] - zt[1]):.4f} m)")
+        with trocar(soil_tmp=sonda):
+            m = FasstStep(parametros(caso), registro(met[0]))
+            m.step(None)
+        zt, delzt, n = visto["zt"], visto["delzt"], visto["n"]
+        soma, coluna = sum(delzt[1:n + 1]), zt[n] - zt[1]
+        ok = ok and abs(soma - coluna) <= 1e-6
+        partes.append(f"caso {caso}: volumes {soma:.4f} m, coluna {coluna:.4f} m")
+    return ok, "; ".join(partes)
 
 
 def teste_subpasso_estavel():
