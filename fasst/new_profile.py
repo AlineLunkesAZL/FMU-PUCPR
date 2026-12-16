@@ -1458,12 +1458,12 @@ def new_profile(
         if i > ntemp:
             delzt[i] = 0.0
         elif nnodes <= i <= ntemp:
-            if i == ntemp:
-                delzt[i] = zt[i] - zt[i - 1]
-            elif i == nnodes:
-                # C4 (pente fino, Etapa 3): o no de cima do solo e a superficie; seu volume e so a
-                # metade de baixo, sem a folhagem acima. O original incluia metade da laje da folhagem.
+            if i == nnodes:
+                # C4 e B8 (pente fino, Etapas 2 e 3): o no de cima do solo e a superficie; seu volume e
+                # so a metade de baixo, com ou sem folhagem acima.
                 delzt[i] = 5e-1 * (zt[i] - zt[i - 1])
+            elif i == ntemp:
+                delzt[i] = zt[i] - zt[i - 1]
             else:
                 delzt[i] = 5e-1 * (zt[i + 1] - zt[i - 1])
             delzt[i] = _round18(delzt[i])
