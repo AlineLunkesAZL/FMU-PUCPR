@@ -671,6 +671,28 @@ def teste_agua_no_congelamento():
     return ok, f"Δágua = {dm:+.1f} kg/m² (limite −5 a +0,5); água+gelo − porosidade = {cheio:+.3f}; não convergidos {nc}/576"
 
 
+def teste_umidade_do_ar_rasteira():
+    """A1: a umidade do ar que o lowveg_met devolve (e usa no ar da folhagem) é a do ar do registro."""
+    from fasst.sp_humid import sp_humid
+    erro, guardado = [], fm.lowveg_met
+
+    def lv(st, *a):
+        r = guardado(st, *a)
+        d = a[-2]                                  # dmet 0-based: [3] T do ar, [4] UR %, [10] pressão
+        ar = sp_humid(1 if st.hm > 0 else 0, d[10], d[3], d[4] * 1e-2, 0.0).mixr
+        erro.append((abs(r[4] - ar), ar))
+        return r
+    fm.lowveg_met = lv
+    try:
+        _rasteira_caso_b(24)
+    finally:
+        fm.lowveg_met = guardado
+    pior, ar = max(erro)
+    ok = pior <= 1e-9
+    return ok, (f"rasteira (caso B), 24 h: razão de mistura do ar devolvida pelo lowveg_met difere da do ar em até "
+                f"{pior:.3g} kg/kg (ar {ar:.3g}; limite 1e-9)")
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
@@ -693,7 +715,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("21 folha fechada da rasteira", teste_folha_fechada_rasteira, False),
           ("22 convergência da rasteira sem gelo", teste_convergencia_rasteira, True),
           ("23 entalpia no congelamento", teste_entalpia_congelamento, False),
-          ("24 água no congelamento", teste_agua_no_congelamento, True)]
+          ("24 água no congelamento", teste_agua_no_congelamento, True),
+          ("25 umidade do ar na rasteira", teste_umidade_do_ar_rasteira, False)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
