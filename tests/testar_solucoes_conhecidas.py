@@ -174,7 +174,7 @@ def prof(st, i):
 
 
 def entalpia(st):
-    """Entalpia da coluna com os volumes que o soil_tmp usa: delzs, e meio espaçamento no fundo e no topo (B8, C4)."""
+    """Entalpia da coluna com os volumes que o soil_tmp usa: delzs, e meio espaçamento no fundo e no topo (B8; vale para solo exposto)."""
     n = st.nnodes
     dz = [float(st.delzs[i]) for i in range(1, n)] + [0.5 * float(st.nz[n] - st.nz[n - 1])]
     dz[0] *= 0.5
@@ -360,8 +360,9 @@ def teste_volume_no_superficie():
 
 
 def teste_volumes_do_fundo():
-    """B8: fundo e topo do solo sao fronteiras; a soma dos volumes dos nos 1 a nnodes tem de dar a
-    profundidade da coluna, com solo nu (caso A, o no de cima e o ntemp) e com rasteira (caso B)."""
+    """B8: fundo e topo do solo sao fronteiras. Com solo nu (caso A) os volumes dos nos 1 a nnodes somam a
+    coluna. Com rasteira (caso B) so o fundo: os nos 1 a nnodes-1 vao ate o meio do ultimo intervalo; o no
+    de cima ainda leva metade da folhagem (C4, teste 7)."""
     met = ler_met(MET)
     original = fm.soil_tmp
     ok, partes = True, []
@@ -377,7 +378,10 @@ def teste_volumes_do_fundo():
             m = FasstStep(parametros(caso), registro(met[0]))
             m.step(None)
         zt, delzt, n = visto["zt"], visto["delzt"], visto["n"]
-        soma, coluna = sum(delzt[1:n + 1]), zt[n] - zt[1]
+        if caso == "A":
+            soma, coluna = sum(delzt[1:n + 1]), zt[n] - zt[1]
+        else:
+            soma, coluna = sum(delzt[1:n]), 0.5 * (zt[n] + zt[n - 1]) - zt[1]
         ok = ok and abs(soma - coluna) <= 1e-6
         partes.append(f"caso {caso}: volumes {soma:.4f} m, coluna {coluna:.4f} m")
     return ok, "; ".join(partes)
@@ -671,7 +675,7 @@ def teste_agua_no_congelamento():
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
           ("6 capacidade da folhagem", teste_capacidade_folhagem, False),
-          ("7 volume do nó de superfície", teste_volume_no_superficie, True),
+          ("7 volume do nó de superfície", teste_volume_no_superficie, False),
           ("8b volumes do fundo", teste_volumes_do_fundo, True),
           ("8 subpasso estável", teste_subpasso_estavel, True),
           ("9 evaporação remove água", teste_evaporacao_remove_agua, False),
