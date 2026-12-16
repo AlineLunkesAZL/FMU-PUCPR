@@ -693,6 +693,28 @@ def teste_umidade_do_ar_rasteira():
                 f"{pior:.3g} kg/kg (ar {ar:.3g}; limite 1e-9)")
 
 
+def teste_orvalho_rasteira():
+    """F3: com o ar da folhagem acima da saturação da folha (orvalho), rpp = 1."""
+    import fasst.surfenergy as sfe
+    orig, rpps = sfe.sflux, []
+
+    def sf(state, vflag, *a):
+        if vflag == 1 and a[13] > a[14]:
+            rpps.append(float(a[18]))
+        return orig(state, vflag, *a)
+    sfe.sflux = npm.sflux = sf
+    try:  # ar saturado sem sol: a folha esfria e há orvalho
+        noite = [forcante(k, 15.0, rh=100.0, eps_ceu=0.7) for k in range(12)]
+        m = FasstStep(parametros("B"), noite[0])
+        for k in range(12):
+            m.step(None if k == 0 else noite[k])
+    finally:
+        sfe.sflux = npm.sflux = orig
+    ok = bool(rpps) and min(rpps) >= 1.0
+    return ok, (f"rasteira, 12 h de ar saturado sem sol: {len(rpps)} chamadas com orvalho; rpp mínimo "
+                f"{min(rpps, default=float('nan')):.3g} (tem de ser 1)")
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
@@ -710,13 +732,14 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("16 limite fração de alta 0", teste_limite_fracao0, False),
           ("17 limite fração de alta 1", teste_limite_fracao1, False),
           ("18 camada-limite da folha do dossel", teste_camada_limite_folha, False),
-          ("19 estômatos da rasteira", teste_estomatos_rasteira, False),
+          ("19 estômatos da rasteira", teste_estomatos_rasteira, True),
           ("20 folha fechada do dossel", teste_folha_fechada_dossel, False),
-          ("21 folha fechada da rasteira", teste_folha_fechada_rasteira, False),
+          ("21 folha fechada da rasteira", teste_folha_fechada_rasteira, True),
           ("22 convergência da rasteira sem gelo", teste_convergencia_rasteira, True),
           ("23 entalpia no congelamento", teste_entalpia_congelamento, False),
           ("24 água no congelamento", teste_agua_no_congelamento, True),
-          ("25 umidade do ar na rasteira", teste_umidade_do_ar_rasteira, True)]
+          ("25 umidade do ar na rasteira", teste_umidade_do_ar_rasteira, True),
+          ("26 orvalho na rasteira", teste_orvalho_rasteira, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

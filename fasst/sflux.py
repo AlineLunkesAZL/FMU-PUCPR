@@ -484,11 +484,17 @@ def sflux(
     dshwfg = _round20(dshwfg)
 
     # -- latent ---------------------------------------------------------------
-    lhw = lh * (sphumidaf - r1 * sph)
+    if vflag == 1:
+        # F3: folha = rpp·(q_af − q_sat); os estômatos (r1 = rpp) limitam a troca toda, não só q_sat.
+        lhw = lh * r1 * (sphumidaf - sph)
+        dlhw = _fdiv(lh * (f1 * state.sigfl * r1 - d1) * r1 * dqdt1, d1)    # w.r.t. T1
+        dlhwfg = _fdiv(lh * r1 * f2 * state.sigfl * r2 * dqdt2, d1)         # w.r.t. T2
+    else:
+        lhw = lh * (sphumidaf - r1 * sph)
+        dlhw = _fdiv(lh * (f1 * state.sigfl - d1) * r1 * dqdt1, d1)  # w.r.t. T1 -- unguarded /d1
+        dlhwfg = _fdiv(lh * f2 * state.sigfl * r2 * dqdt2, d1)       # w.r.t. T2 -- unguarded /d1
     lhw = _round20(lhw)
-    dlhw = _fdiv(lh * (f1 * state.sigfl - d1) * r1 * dqdt1, d1)  # w.r.t. T1 -- unguarded /d1
     dlhw = _round20(dlhw)
-    dlhwfg = _fdiv(lh * f2 * state.sigfl * r2 * dqdt2, d1)       # w.r.t. T2 -- unguarded /d1
     dlhwfg = _round20(dlhwfg)
 
     # -- ground conduction -- `h /= 0d0` is an EXACT test, not an eps guard ---

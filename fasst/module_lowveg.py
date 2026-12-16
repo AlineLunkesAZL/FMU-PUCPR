@@ -287,15 +287,17 @@ def lowveg_met(
 
         state.trmlm += state.frl[i]
         f2a += state.rk[state.vegl_type, i] * state.soil_moist[i]
-        min_wat += state.nsoilp[i, 16]
-        max_wat += state.nsoilp[i, 17]
+        # F2: com o mesmo peso das raízes que f2a; a soma sem peso dava f2 = 0 e resistência 0.
+        min_wat += state.rk[state.vegl_type, i] * state.nsoilp[i, 16]
+        max_wat += state.rk[state.vegl_type, i] * state.nsoilp[i, 17]
 
     # _fdiv: max_wat==min_wat é possível (todas as camadas com o mesmo
     # ponto de murcha/capacidade de campo) -- o Fortran deixaria a divisão
     # virar Infinity silenciosamente; ver docstring do módulo.
     f2 = max(0.0, min(1.0, _fdiv(f2a - min_wat, max_wat - min_wat)))
-    if f2 > EPS:
-        f2 = 1.0 / f2
+    # Sem água disponível (f2 = 0) os estômatos fecham: resistência enorme, e não zero.
+    # ponytail: o piso 1e-6 é só para a resistência ficar finita.
+    f2 = 1.0 / max(f2, 1e-6)
 
     ff = 1.0
     state.trmlm = 1.5e-7 * ff * state.trmlm
@@ -323,6 +325,17 @@ def lowveg_met(
         + 0.6 * state.sigfl * rpp * mixrf
         + 0.1 * state.sigfl * wetness * mixrgr
     ) / d1
+
+    # F3: no orvalho (q_af > q_sat da folha) não há estômato no caminho: rpp = 1. O sinal de
+    # q_af − q_sat não depende de rpp, então basta recalcular d1 e q_af.
+    if qaf > mixrf:
+        rpp = 1.0
+        d1 = 1.0 - state.sigfl * 0.1 * (1.0 - wetness)
+        qaf = (
+            (1.0 - 0.7 * state.sigfl) * mixra
+            + 0.6 * state.sigfl * mixrf
+            + 0.1 * state.sigfl * wetness * mixrgr
+        ) / d1
 
     ep = state.lail * cf * (rhoaf / dense(wetbulba, 0.0, Phase.WATER)) * state.uaf * (qaf - rpp * mixrf)
 
