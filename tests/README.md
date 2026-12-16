@@ -69,7 +69,7 @@ Vinte e cinco casos, cada um com alguns segundos a meio minuto. A docstring do s
 25. a umidade do ar usada pela rasteira é a do ar (A1).
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
-fluxo do fundo, para isolar a condução. Os casos 6, 7, 9, 10, 13, 15 a 21, 23 e 25 são FALHAS
+fluxo do fundo, para isolar a condução. Os casos 6, 7, 9, 10, 13, 15 a 21 e 23 são FALHAS
 ESPERADAS: documentam erros do código atual, achados nas Etapas 2 a 7 do pente fino. O script
 sai com 0 enquanto eles falham, e com 1 se um deles passar, para que a marcação seja retirada junto com a correção.
 Os casos 1, 3, 4, 5 e 8 passam desde as correções da Fase 1 e da mudança de fase por entalpia, e

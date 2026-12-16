@@ -187,10 +187,8 @@ def lowveg_met(
     f1i = 0
     c1 = 0.0
     c2 = 0.0
-    vpressa = 0.0
     pdens = 0.0
     pdens1 = 0.0
-    mixra = 0.0
     qaf = 0.0
     rhoaf = 0.0
     rpf = 0.0
@@ -253,6 +251,10 @@ def lowveg_met(
 
     if state.hsaccum > EPS or state.hi > EPS or state.stls > EPS:
         f1i = 1
+
+    # A1: a umidade do ar (mixra, vpressa). Sem isto os dois saem 0 e o ar da folhagem sai seco.
+    ar = sp_humid(1 if state.hm > EPS else 0, dmet[10], dmet[3], dmet[4] * 1e-2, 0.0)
+    mixra, vpressa = ar.mixr, ar.vpress
 
     c2 = 1.0
     # ph=c1 (pressão de vapor, Pa) -- ver "Ponto em aberto" no docstring
