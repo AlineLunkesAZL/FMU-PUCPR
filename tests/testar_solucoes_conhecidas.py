@@ -777,6 +777,33 @@ def teste_onda_longa_folha_solo():
                 f"(limite 0,5)")
 
 
+def teste_jacobiano_folha_leve():
+    """Folha leve (2e3 J/m²K) com fluxo linear H·(Tar − T): com o jacobiano certo ela fica no equilíbrio."""
+    H, TA = 100.0, 20.0
+    trocas = nucleo_conducao(1.0, 2.0e6, 0.0, 0.0)
+    se0, th, tf = npm.surfenergy, trocas["th_param"], []
+
+    def surfenergy(st, *a, **k):
+        t = float(st.stt[st.nnodes + 1]) if st.ntemp > st.nnodes else TA + TREF
+        return dataclasses.replace(se0(st, *a, **k), isurfg=0.0, disurfg=0.0, isurff=H * (TA + TREF - t),
+                                   disurff=-H, disurffg=0.0, disurfgf=0.0)
+
+    def th_param(st, *a, **k):
+        r = th(st, *a, **k)
+        for i in range(st.nnodes + 1, st.ntemp + 1):
+            st.grspheat[i] = 2.0e3 / float(st.nz[i] - st.nz[i - 1])
+        return r
+    trocas.update(surfenergy=surfenergy, th_param=th_param)
+    with trocar(**trocas):
+        m = FasstStep(parametros("B"), forcante(0, TA))
+        for k in range(12):
+            m.step(None if k == 0 else forcante(k, TA))
+            tf.append(float(m.state.stt[m.state.nnodes + 1]) - TREF)
+    pior = max(abs(t - TA) for t in tf[2:])
+    ok = pior <= 1.0
+    return ok, f"12 h: folha de {min(tf[2:]):.1f} a {max(tf[2:]):.1f} °C com o ar a {TA:.0f} °C (limite ±1)"
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
@@ -803,7 +830,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("25 umidade do ar na rasteira", teste_umidade_do_ar_rasteira, True),
           ("26 orvalho na rasteira", teste_orvalho_rasteira, True),
           ("27 energia da coluna com rasteira", teste_energia_coluna_rasteira, True),
-          ("28 onda longa folha-solo", teste_onda_longa_folha_solo, True)]
+          ("28 onda longa folha-solo", teste_onda_longa_folha_solo, True),
+          ("29 jacobiano da folha leve", teste_jacobiano_folha_leve, False)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
