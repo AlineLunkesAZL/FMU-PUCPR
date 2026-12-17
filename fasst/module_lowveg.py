@@ -187,10 +187,8 @@ def lowveg_met(
     f1i = 0
     c1 = 0.0
     c2 = 0.0
-    vpressa = 0.0
     pdens = 0.0
     pdens1 = 0.0
-    mixra = 0.0
     qaf = 0.0
     rhoaf = 0.0
     rpf = 0.0
@@ -238,12 +236,12 @@ def lowveg_met(
     # (ver nota de dependência de ordem de chamada no docstring do módulo).
     state.uaf = 0.83 * state.sigfl * dmet[2] * state.sqrt_chnf + (1.0 - state.sigfl) * dmet[2]
 
-    if state.uaf > 0.2:
-        cf = (1.0 + 0.3 / state.uaf) * 0.01
-        ra = 1.0 / (cf * state.uaf)
-    else:
-        cf = 0.01
-        ra = 0.0
+    # Deardorff em todo o intervalo: cf·uaf = 0,01·(uaf + 0,3). Abaixo de 0,2 m/s o Fortran usava cf = 0,01
+    # e ra = 0: rpp = 0 (sem transpiração) e troca indo a zero com o vento.
+    # ponytail: o piso de 1 cm/s em uaf só evita a divisão por zero.
+    state.uaf = max(state.uaf, 1e-2)
+    cf = (1.0 + 0.3 / state.uaf) * 0.01
+    ra = 1.0 / (cf * state.uaf)
 
     cf = _anint(state.sigfl * cf, 20)
 
@@ -253,6 +251,10 @@ def lowveg_met(
 
     if state.hsaccum > EPS or state.hi > EPS or state.stls > EPS:
         f1i = 1
+
+    # A1: a umidade do ar (mixra, vpressa). Sem isto os dois saem 0 e o ar da folhagem sai seco.
+    ar = sp_humid(1 if state.hm > EPS else 0, dmet[10], dmet[3], dmet[4] * 1e-2, 0.0)
+    mixra, vpressa = ar.mixr, ar.vpress
 
     c2 = 1.0
     # ph=c1 (pressão de vapor, Pa) -- ver "Ponto em aberto" no docstring
@@ -285,15 +287,17 @@ def lowveg_met(
 
         state.trmlm += state.frl[i]
         f2a += state.rk[state.vegl_type, i] * state.soil_moist[i]
-        min_wat += state.nsoilp[i, 16]
-        max_wat += state.nsoilp[i, 17]
+        # F2: com o mesmo peso das raízes que f2a; a soma sem peso dava f2 = 0 e resistência 0.
+        min_wat += state.rk[state.vegl_type, i] * state.nsoilp[i, 16]
+        max_wat += state.rk[state.vegl_type, i] * state.nsoilp[i, 17]
 
     # _fdiv: max_wat==min_wat é possível (todas as camadas com o mesmo
     # ponto de murcha/capacidade de campo) -- o Fortran deixaria a divisão
     # virar Infinity silenciosamente; ver docstring do módulo.
     f2 = max(0.0, min(1.0, _fdiv(f2a - min_wat, max_wat - min_wat)))
-    if f2 > EPS:
-        f2 = 1.0 / f2
+    # Sem água disponível (f2 = 0) os estômatos fecham: resistência enorme, e não zero.
+    # ponytail: o piso 1e-6 é só para a resistência ficar finita.
+    f2 = 1.0 / max(f2, 1e-6)
 
     ff = 1.0
     state.trmlm = 1.5e-7 * ff * state.trmlm
@@ -321,6 +325,17 @@ def lowveg_met(
         + 0.6 * state.sigfl * rpp * mixrf
         + 0.1 * state.sigfl * wetness * mixrgr
     ) / d1
+
+    # F3: no orvalho (q_af > q_sat da folha) não há estômato no caminho: rpp = 1. O sinal de
+    # q_af − q_sat não depende de rpp, então basta recalcular d1 e q_af.
+    if qaf > mixrf:
+        rpp = 1.0
+        d1 = 1.0 - state.sigfl * 0.1 * (1.0 - wetness)
+        qaf = (
+            (1.0 - 0.7 * state.sigfl) * mixra
+            + 0.6 * state.sigfl * mixrf
+            + 0.1 * state.sigfl * wetness * mixrgr
+        ) / d1
 
     ep = state.lail * cf * (rhoaf / dense(wetbulba, 0.0, Phase.WATER)) * state.uaf * (qaf - rpp * mixrf)
 

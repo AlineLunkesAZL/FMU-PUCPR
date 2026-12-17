@@ -44,7 +44,7 @@ Com o sinal antigo do calor latente (no código do PR #15), o teste falha: 23/09
 
 ## `testar_solucoes_conhecidas.py`: soluções conhecidas
 
-Vinte e quatro casos, cada um com alguns segundos a meio minuto. A docstring do script descreve cada caso e seu limite:
+Trinta casos, cada um com alguns segundos a meio minuto. A docstring do script descreve cada caso e seu limite:
 1. degrau de fluxo num meio semi-infinito (erfc);
 2. estado estacionário linear;
 3. avanço da frente de congelamento (Stefan);
@@ -65,10 +65,16 @@ Vinte e quatro casos, cada um com alguns segundos a meio minuto. A docstring do 
 20 e 21. folha seca com estômatos fechados sem receber calor latente além do orvalho (dossel e rasteira);
 22. convergência da rasteira sem gelo (no máximo 1 % dos subpassos sem convergir);
 23. a entalpia de uma coluna que congela cai o que saiu pelo topo (2 %);
-24. o congelamento não cria água, com o subpasso de 300 s.
+24. o congelamento não cria água, com o subpasso de 300 s;
+25. a umidade do ar usada pela rasteira é a do ar (A1);
+26. com orvalho na rasteira, `rpp = 1` (F3);
+27. a coluna com rasteira guarda o fluxo do solo mais o da folha, cada um uma vez;
+28. a onda longa trocada entre folha e solo entra com sinais opostos nos dois;
+29. a folha leve com fluxo linear fica no equilíbrio (sinal do jacobiano do nó de cima);
+30. com vento fraco a folha da rasteira continua trocando (Deardorff).
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
-fluxo do fundo, para isolar a condução. Os casos 6, 7, 9, 10, 13, 15 a 21 e 23 são FALHAS
+fluxo do fundo, para isolar a condução. Os casos 6, 7, 9, 10, 13, 15 a 18, 20 e 23 são FALHAS
 ESPERADAS: documentam erros do código atual, achados nas Etapas 2 a 7 do pente fino. O script
 sai com 0 enquanto eles falham, e com 1 se um deles passar, para que a marcação seja retirada junto com a correção.
 Os casos 1, 3, 4, 5 e 8 passam desde as correções da Fase 1 e da mudança de fase por entalpia, e

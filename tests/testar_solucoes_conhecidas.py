@@ -671,6 +671,163 @@ def teste_agua_no_congelamento():
     return ok, f"Δágua = {dm:+.1f} kg/m² (limite −5 a +0,5); água+gelo − porosidade = {cheio:+.3f}; não convergidos {nc}/576"
 
 
+def teste_umidade_do_ar_rasteira():
+    """A1: a umidade do ar que o lowveg_met devolve (e usa no ar da folhagem) é a do ar do registro."""
+    from fasst.sp_humid import sp_humid
+    erro, guardado = [], fm.lowveg_met
+
+    def lv(st, *a):
+        r = guardado(st, *a)
+        d = a[-2]                                  # dmet 0-based: [3] T do ar, [4] UR %, [10] pressão
+        ar = sp_humid(1 if st.hm > 0 else 0, d[10], d[3], d[4] * 1e-2, 0.0).mixr
+        erro.append((abs(r[4] - ar), ar))
+        return r
+    fm.lowveg_met = lv
+    try:
+        _rasteira_caso_b(24)
+    finally:
+        fm.lowveg_met = guardado
+    pior, ar = max(erro)
+    ok = pior <= 1e-9
+    return ok, (f"rasteira (caso B), 24 h: razão de mistura do ar devolvida pelo lowveg_met difere da do ar em até "
+                f"{pior:.3g} kg/kg (ar {ar:.3g}; limite 1e-9)")
+
+
+def teste_orvalho_rasteira():
+    """F3: com o ar da folhagem acima da saturação da folha (orvalho), rpp = 1."""
+    import fasst.surfenergy as sfe
+    orig, rpps = sfe.sflux, []
+
+    def sf(state, vflag, *a):
+        if vflag == 1 and a[13] > a[14]:
+            rpps.append(float(a[18]))
+        return orig(state, vflag, *a)
+    sfe.sflux = npm.sflux = sf
+    try:  # ar saturado sem sol: a folha esfria e há orvalho
+        noite = [forcante(k, 15.0, rh=100.0, eps_ceu=0.7) for k in range(12)]
+        m = FasstStep(parametros("B"), noite[0])
+        for k in range(12):
+            m.step(None if k == 0 else noite[k])
+    finally:
+        sfe.sflux = npm.sflux = orig
+    ok = bool(rpps) and min(rpps) >= 1.0
+    return ok, (f"rasteira, 12 h de ar saturado sem sol: {len(rpps)} chamadas com orvalho; rpp mínimo "
+                f"{min(rpps, default=float('nan')):.3g} (tem de ser 1)")
+
+
+def teste_energia_coluna_rasteira():
+    """Coluna solo + folhagem só com condução e fluxos constantes no topo do solo e na folha: o calor guardado
+    em cada subpasso (com o delzt que o soil_tmp recebe; a altura da folhagem muda) é a soma dos dois fluxos,
+    cada um uma vez."""
+    K, C, QG, QF = 1.0, 2.0e6, 20.0, 30.0
+    trocas = nucleo_conducao(K, C, 0.0, 0.0)
+    se0, guardado, k = npm.surfenergy, {}, 0
+
+    def surfenergy(*a, **kw):
+        return dataclasses.replace(se0(*a, **kw), isurfg=QG, isurff=QF, disurfg=0.0, disurff=0.0,
+                                   disurffg=0.0, disurfgf=0.0)
+    st_tmp, th = trocas["soil_tmp"], trocas["th_param"]
+
+    def th_param(st, *a, **kw):
+        r = th(st, *a, **kw)
+        for i in range(st.nnodes + 1, st.ntemp + 1):
+            st.grspheat[i] = C                     # ρc constante também na folha: o balanço fica exato
+        return r
+
+    def soil_tmp(st, *a):
+        r = st_tmp(st, *a)
+        dz, told, ii = a[13], a[14], a[-2]
+        guardado[(k, ii)] = C * sum(float(dz[i]) * float(st.stt[i] - told[i]) for i in range(1, st.ntemp + 1))
+        return r                                   # a última iteração do subpasso é a que fica
+    trocas.update(surfenergy=surfenergy, soil_tmp=soil_tmp, th_param=th_param)
+
+    with trocar(**trocas):
+        m = FasstStep(parametros("B"), forcante(0, 10.0))
+        for k in range(48):
+            m.step(None if k == 0 else forcante(k, 10.0))
+        assert m.state.ntemp == m.state.nnodes + 1
+    razao = sum(v for (h, _), v in guardado.items() if h > 0) / ((QG + QF) * 3600.0 * 47)
+    ok = abs(razao - 1.0) <= 0.02
+    return ok, (f"47 h: ΔH/∫(fluxo do solo + fluxo da folha) = {razao:.3f} (limite 1 ± 0,02; "
+                f"com o fluxo do solo contado duas vezes, {(2 * QG + QF) / (QG + QF):.2f})")
+
+
+def teste_onda_longa_folha_solo():
+    """A onda longa que o solo da rasteira ganha da folhagem a folha perde, e vice-versa."""
+    import fasst.surfenergy as sfe
+    orig, troca_, pares = sfe.sflux, {}, []
+
+    def sf(state, vflag, *a):
+        r = orig(state, vflag, *a)
+        sem = list(a)
+        sem[8] = 0.0                                             # cc1 = 0: sem a troca folha-solo
+        troca_[vflag] = r.radlwu - orig(state, vflag, *sem).radlwu
+        if vflag == 1:
+            pares.append((troca_[0], troca_[1]))
+        return r
+    sfe.sflux = npm.sflux = sf
+    try:
+        _rasteira_caso_b(24)
+    finally:
+        sfe.sflux = npm.sflux = orig
+    solo = max(abs(g) for g, _ in pares)
+    sobra = max(abs(g + f) for g, f in pares)
+    ok = solo > 1.0 and sobra <= 0.5
+    return ok, (f"rasteira (caso B), 24 h: troca no solo até {solo:.3g} W/m², solo + folha até {sobra:.3g} W/m² "
+                f"(limite 0,5)")
+
+
+def teste_jacobiano_folha_leve():
+    """Folha leve (2e3 J/m²K) com fluxo linear H·(Tar − T): com o jacobiano certo ela fica no equilíbrio."""
+    H, TA = 100.0, 20.0
+    trocas = nucleo_conducao(1.0, 2.0e6, 0.0, 0.0)
+    se0, th, tf = npm.surfenergy, trocas["th_param"], []
+
+    def surfenergy(st, *a, **k):
+        t = float(st.stt[st.nnodes + 1]) if st.ntemp > st.nnodes else TA + TREF
+        return dataclasses.replace(se0(st, *a, **k), isurfg=0.0, disurfg=0.0, isurff=H * (TA + TREF - t),
+                                   disurff=-H, disurffg=0.0, disurfgf=0.0)
+
+    def th_param(st, *a, **k):
+        r = th(st, *a, **k)
+        for i in range(st.nnodes + 1, st.ntemp + 1):
+            st.grspheat[i] = 2.0e3 / float(st.nz[i] - st.nz[i - 1])
+        return r
+    trocas.update(surfenergy=surfenergy, th_param=th_param)
+    with trocar(**trocas):
+        m = FasstStep(parametros("B"), forcante(0, TA))
+        for k in range(12):
+            m.step(None if k == 0 else forcante(k, TA))
+            tf.append(float(m.state.stt[m.state.nnodes + 1]) - TREF)
+    pior = max(abs(t - TA) for t in tf[2:])
+    ok = pior <= 1.0
+    return ok, f"12 h: folha de {min(tf[2:]):.1f} a {max(tf[2:]):.1f} °C com o ar a {TA:.0f} °C (limite ±1)"
+
+
+def teste_ar_calmo_rasteira():
+    """Com vento fraco a folha da rasteira continua trocando: cf·uaf = 0,01·(uaf + 0,3) (Deardorff) e a
+    resistência aerodinâmica não é zero, então rpp > 0 com os estômatos abertos."""
+    guardado, regs = fm.lowveg_met, []
+
+    def lv(st, *a):
+        r = guardado(st, *a)
+        regs.append((float(st.uaf), float(r[1]) / float(st.sigfl), float(r[3]), float(st.rsl)))
+        return r
+    fm.lowveg_met = lv
+    try:
+        calmo = [forcante(k, 15.0, ws=0.1) for k in range(12)]
+        m = FasstStep(parametros("B"), calmo[0])
+        for k in range(12):
+            m.step(None if k == 0 else calmo[k])
+    finally:
+        fm.lowveg_met = guardado
+    erro = max(abs(cf * u - 0.01 * (u + 0.3)) for u, cf, _, _ in regs)
+    rpp = min(p for _, _, p, _ in regs)
+    ok = erro <= 1e-6 and rpp > 0.0
+    return ok, (f"rasteira, 12 h com vento de 0,1 m/s: uaf até {max(u for u, *_ in regs):.3f} m/s; "
+                f"cf·uaf difere de Deardorff em até {erro:.2e} m/s (limite 1e-6); rpp mínimo {rpp:.3g} (tem de ser > 0)")
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
@@ -688,12 +845,18 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("16 limite fração de alta 0", teste_limite_fracao0, False),
           ("17 limite fração de alta 1", teste_limite_fracao1, False),
           ("18 camada-limite da folha do dossel", teste_camada_limite_folha, False),
-          ("19 estômatos da rasteira", teste_estomatos_rasteira, False),
+          ("19 estômatos da rasteira", teste_estomatos_rasteira, True),
           ("20 folha fechada do dossel", teste_folha_fechada_dossel, False),
-          ("21 folha fechada da rasteira", teste_folha_fechada_rasteira, False),
+          ("21 folha fechada da rasteira", teste_folha_fechada_rasteira, True),
           ("22 convergência da rasteira sem gelo", teste_convergencia_rasteira, True),
           ("23 entalpia no congelamento", teste_entalpia_congelamento, False),
-          ("24 água no congelamento", teste_agua_no_congelamento, True)]
+          ("24 água no congelamento", teste_agua_no_congelamento, True),
+          ("25 umidade do ar na rasteira", teste_umidade_do_ar_rasteira, True),
+          ("26 orvalho na rasteira", teste_orvalho_rasteira, True),
+          ("27 energia da coluna com rasteira", teste_energia_coluna_rasteira, True),
+          ("28 onda longa folha-solo", teste_onda_longa_folha_solo, True),
+          ("29 jacobiano da folha leve", teste_jacobiano_folha_leve, True),
+          ("30 ar calmo na rasteira", teste_ar_calmo_rasteira, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
