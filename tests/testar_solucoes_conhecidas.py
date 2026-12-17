@@ -752,6 +752,31 @@ def teste_energia_coluna_rasteira():
                 f"com o fluxo do solo contado duas vezes, {(2 * QG + QF) / (QG + QF):.2f})")
 
 
+def teste_onda_longa_folha_solo():
+    """A onda longa que o solo da rasteira ganha da folhagem a folha perde, e vice-versa."""
+    import fasst.surfenergy as sfe
+    orig, troca_, pares = sfe.sflux, {}, []
+
+    def sf(state, vflag, *a):
+        r = orig(state, vflag, *a)
+        sem = list(a)
+        sem[8] = 0.0                                             # cc1 = 0: sem a troca folha-solo
+        troca_[vflag] = r.radlwu - orig(state, vflag, *sem).radlwu
+        if vflag == 1:
+            pares.append((troca_[0], troca_[1]))
+        return r
+    sfe.sflux = npm.sflux = sf
+    try:
+        _rasteira_caso_b(24)
+    finally:
+        sfe.sflux = npm.sflux = orig
+    solo = max(abs(g) for g, _ in pares)
+    sobra = max(abs(g + f) for g, f in pares)
+    ok = solo > 1.0 and sobra <= 0.5
+    return ok, (f"rasteira (caso B), 24 h: troca no solo até {solo:.3g} W/m², solo + folha até {sobra:.3g} W/m² "
+                f"(limite 0,5)")
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
@@ -777,7 +802,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("24 água no congelamento", teste_agua_no_congelamento, True),
           ("25 umidade do ar na rasteira", teste_umidade_do_ar_rasteira, True),
           ("26 orvalho na rasteira", teste_orvalho_rasteira, True),
-          ("27 energia da coluna com rasteira", teste_energia_coluna_rasteira, True)]
+          ("27 energia da coluna com rasteira", teste_energia_coluna_rasteira, True),
+          ("28 onda longa folha-solo", teste_onda_longa_folha_solo, False)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
