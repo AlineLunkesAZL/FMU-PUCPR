@@ -453,10 +453,13 @@ def sflux(
         # the dradlwu* lines below are NOT (doc point 8). tt1**4 is a
         # repeated multiply; temp1/ftemp use a real exponent (`** 4d0`).
         if temp1 > EPS and state.ftemp > EPS:
+            # A outra superfície da troca: na chamada da folha (temp1 = ftemp) é o solo, temp2. O Fortran
+            # usava temp1 nas duas, e a troca da folha saía sempre 0 (a derivada dradlwu já usa temp2).
+            outra = temp2 if vflag == 1 else temp1
             radlwu = (
                 -sgl * (1.0 - ems) * lwd
                 - sgl * ems * SIGMA * (tt1 * tt1 * tt1 * tt1)
-                + vf * cc1 * (temp1 ** 4.0 - state.ftemp ** 4.0)
+                + vf * cc1 * (outra ** 4.0 - state.ftemp ** 4.0)
             )
 
         if vflag == 0:  # ground
