@@ -748,7 +748,9 @@ def soil_tmp(
                     - rhsDi * lhs1
                     + rhsDv * lhs2
                     + rhsDl * lhs3
-                    + f1 * (q1lhsb - q2lhsb)
+                    # B = −∂D/∂T, e q1lhsb é ∂F/∂T: entra com menos, como nos nós do meio. O Fortran
+                    # somava, e com capacidade pequena a diagonal ficava negativa (Newton divergia).
+                    - f1 * (q1lhsb - q2lhsb)
                 )
             else:
                 A[i] = -f1 * kthl / (zt[i] - zt[i - 1]) - f1 * 5e-1 * state.flowl[i]
@@ -765,7 +767,7 @@ def soil_tmp(
                 C[i] = (
                     -f1 * kthu / (zt[i + 1] - zt[i])
                     - f1 * 5e-1 * state.flowu[i]
-                    + f1 * (q1lhsc - q2lhsc)
+                    - f1 * (q1lhsc - q2lhsc)
                 )
 
             D[i] = (

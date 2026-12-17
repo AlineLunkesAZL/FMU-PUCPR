@@ -44,7 +44,7 @@ Com o sinal antigo do calor latente (no código do PR #15), o teste falha: 23/09
 
 ## `testar_solucoes_conhecidas.py`: soluções conhecidas
 
-Vinte e oito casos, cada um com alguns segundos a meio minuto. A docstring do script descreve cada caso e seu limite:
+Vinte e nove casos, cada um com alguns segundos a meio minuto. A docstring do script descreve cada caso e seu limite:
 1. degrau de fluxo num meio semi-infinito (erfc);
 2. estado estacionário linear;
 3. avanço da frente de congelamento (Stefan);
@@ -69,7 +69,8 @@ Vinte e oito casos, cada um com alguns segundos a meio minuto. A docstring do sc
 25. a umidade do ar usada pela rasteira é a do ar (A1);
 26. com orvalho na rasteira, `rpp = 1` (F3);
 27. a coluna com rasteira guarda o fluxo do solo mais o da folha, cada um uma vez;
-28. a onda longa trocada entre folha e solo entra com sinais opostos nos dois.
+28. a onda longa trocada entre folha e solo entra com sinais opostos nos dois;
+29. a folha leve com fluxo linear fica no equilíbrio (sinal do jacobiano do nó de cima).
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
 fluxo do fundo, para isolar a condução. Os casos 6, 7, 9, 10, 13, 15 a 18, 20 e 23 são FALHAS
