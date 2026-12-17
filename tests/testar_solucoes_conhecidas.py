@@ -119,6 +119,7 @@ import fasst.fasst_main as fm  # noqa: E402
 import fasst.new_profile as npm  # noqa: E402
 import fasst.soil_tmp as stm  # noqa: E402
 from fasst.constants import LHFUS, TREF  # noqa: E402
+from fasst.functions import Phase, thconds  # noqa: E402
 from fasst.fasst_step import FasstStep, LowVegetation  # noqa: E402
 
 SIGMA = 5.67e-8
@@ -828,6 +829,30 @@ def teste_ar_calmo_rasteira():
                 f"cf·uaf difere de Deardorff em até {erro:.2e} m/s (limite 1e-6); rpp mínimo {rpp:.3g} (tem de ser > 0)")
 
 
+def teste_condutividade_congelado():
+    """B3: solo congelado segue Johansen/CLM5 (eqs. 2.6.78 e 2.6.83): Ke = Sr com água + gelo, e os poros do
+    ksat divididos entre líquido e gelo. Comparado com o nó saturado sem gelo, sem depender dos sólidos."""
+    m = modelo([(0.0, 1.0), (2.0, 1.0)], 0.3, 1.0)
+    st = m.state
+    i, zeros = st.nnodes - 1, [0.0] * len(st.stt)
+    n, seco = float(st.nsoilp[i][2]), float(st.nsoilp[i][6])
+
+    def k(liq, gelo, t):
+        st.soil_moist[i], st.ice[i], st.stt[i], st.wvc[i] = liq, gelo, t, 0.0
+        fm.th_param(st, i, 0.0, 0.0, zeros, zeros)
+        return float(st.grthcond[i])
+
+    agua = k(n, 0.0, TREF + 1e-3)
+    cheio = k(0.0, n, TREF - 1e-3)
+    meio = k(0.0, 0.5 * n, TREF - 1e-3)
+    misto = k(0.5 * n, 0.5 * n, TREF)
+    razao = float(thconds(TREF, Phase.ICE)) / float(thconds(TREF, Phase.WATER))
+    pior = max(abs(cheio / (agua * razao ** n) - 1.0), abs(meio / (0.5 * (seco + cheio)) - 1.0),
+               abs(misto / (agua * razao ** (0.5 * n)) - 1.0))
+    return pior <= 1e-2, (f"k seco {seco:.2f}, saturado líquido {agua:.2f}, saturado gelado {cheio:.2f}, meio gelado "
+                          f"{meio:.2f} W/mK; maior desvio do CLM5 {pior:.3f} (limite 0,01)")
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
@@ -856,7 +881,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("27 energia da coluna com rasteira", teste_energia_coluna_rasteira, True),
           ("28 onda longa folha-solo", teste_onda_longa_folha_solo, True),
           ("29 jacobiano da folha leve", teste_jacobiano_folha_leve, True),
-          ("30 ar calmo na rasteira", teste_ar_calmo_rasteira, True)]
+          ("30 ar calmo na rasteira", teste_ar_calmo_rasteira, True),
+          ("31 condutividade do solo congelado", teste_condutividade_congelado, False)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
