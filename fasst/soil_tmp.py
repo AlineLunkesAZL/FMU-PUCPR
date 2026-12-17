@@ -632,6 +632,8 @@ def soil_tmp(
                         delzt[i + 1] + delzt[i]
                     )
 
+                # O no da folhagem (i == ntemp em icase 2 e 3) recebe so o fluxo dele, isurff. O Fortran
+                # subtraia tambem isurfg (q2*), e o fluxo do solo entrava duas vezes na coluna.
                 if icase == 0:
                     # no veg, no snow
                     q1lhsb = disurfg
@@ -652,11 +654,8 @@ def soil_tmp(
                         out = 0.0
                         in_ = 0.0
                         q1lhsb = disurff
-                        q2lhsb = -disurfgf
                         q1lhsa = disurffg
-                        q2lhsa = -disurfg
                         q1rhs = state.isurfoldf + isurff
-                        q2rhs = -(state.isurfoldg + isurfg)
                     else:
                         q1lhsb = disurfg
                         q1lhsc = disurfgf
@@ -667,11 +666,8 @@ def soil_tmp(
                         out = 0.0
                         in_ = 0.0
                         q1lhsb = disurff
-                        q2lhsb = -disurfgf
                         q1lhsa = disurffg
-                        q2lhsa = -disurfg
                         q1rhs = state.isurfoldf + isurff
-                        q2rhs = -(state.isurfoldg + isurfg)
                     elif ntemp - 1 >= i >= nnodes + 1:
                         out = 0.0
                         in_ = 0.0
