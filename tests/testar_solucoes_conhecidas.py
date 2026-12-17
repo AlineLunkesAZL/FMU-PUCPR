@@ -804,6 +804,30 @@ def teste_jacobiano_folha_leve():
     return ok, f"12 h: folha de {min(tf[2:]):.1f} a {max(tf[2:]):.1f} °C com o ar a {TA:.0f} °C (limite ±1)"
 
 
+def teste_ar_calmo_rasteira():
+    """Com vento fraco a folha da rasteira continua trocando: cf·uaf = 0,01·(uaf + 0,3) (Deardorff) e a
+    resistência aerodinâmica não é zero, então rpp > 0 com os estômatos abertos."""
+    guardado, regs = fm.lowveg_met, []
+
+    def lv(st, *a):
+        r = guardado(st, *a)
+        regs.append((float(st.uaf), float(r[1]) / float(st.sigfl), float(r[3]), float(st.rsl)))
+        return r
+    fm.lowveg_met = lv
+    try:
+        calmo = [forcante(k, 15.0, ws=0.1) for k in range(12)]
+        m = FasstStep(parametros("B"), calmo[0])
+        for k in range(12):
+            m.step(None if k == 0 else calmo[k])
+    finally:
+        fm.lowveg_met = guardado
+    erro = max(abs(cf * u - 0.01 * (u + 0.3)) for u, cf, _, _ in regs)
+    rpp = min(p for _, _, p, _ in regs)
+    ok = erro <= 1e-6 and rpp > 0.0
+    return ok, (f"rasteira, 12 h com vento de 0,1 m/s: uaf até {max(u for u, *_ in regs):.3f} m/s; "
+                f"cf·uaf difere de Deardorff em até {erro:.2e} m/s (limite 1e-6); rpp mínimo {rpp:.3g} (tem de ser > 0)")
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
@@ -831,7 +855,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("26 orvalho na rasteira", teste_orvalho_rasteira, True),
           ("27 energia da coluna com rasteira", teste_energia_coluna_rasteira, True),
           ("28 onda longa folha-solo", teste_onda_longa_folha_solo, True),
-          ("29 jacobiano da folha leve", teste_jacobiano_folha_leve, True)]
+          ("29 jacobiano da folha leve", teste_jacobiano_folha_leve, True),
+          ("30 ar calmo na rasteira", teste_ar_calmo_rasteira, False)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
