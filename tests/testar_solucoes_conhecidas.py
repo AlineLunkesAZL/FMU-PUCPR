@@ -644,8 +644,8 @@ def teste_entalpia_congelamento():
         st = m.state
         razao = (entalpia(st) - H0) / (Q * 3600.0 * 47)
         gelo = sum(1 for i in range(1, st.nnodes + 1) if st.ice[i] > 1e-6)
-    ok = abs(razao - 1.0) <= 0.02 and gelo > 0       # hoje 1,027 (era 3,78): causa da sobra nao confirmada
-    return ok, f"47 h: ΔH/∫q = {razao:.3f} (limite 1 ± 0,02); {gelo} nós com gelo"
+    ok = abs(razao - 1.0) <= 0.002 and gelo > 0      # era 3,78, depois 1,026 (heave esticava as camadas)
+    return ok, f"47 h: ΔH/∫q = {razao:.3f} (limite 1 ± 0,002); {gelo} nós com gelo"
 
 
 def teste_agua_no_congelamento():
@@ -849,7 +849,7 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("20 folha fechada do dossel", teste_folha_fechada_dossel, False),
           ("21 folha fechada da rasteira", teste_folha_fechada_rasteira, True),
           ("22 convergência da rasteira sem gelo", teste_convergencia_rasteira, True),
-          ("23 entalpia no congelamento", teste_entalpia_congelamento, False),
+          ("23 entalpia no congelamento", teste_entalpia_congelamento, True),
           ("24 água no congelamento", teste_agua_no_congelamento, True),
           ("25 umidade do ar na rasteira", teste_umidade_do_ar_rasteira, True),
           ("26 orvalho na rasteira", teste_orvalho_rasteira, True),

@@ -64,7 +64,7 @@ Trinta casos, cada um com alguns segundos a meio minuto. A docstring do script d
 19. resistência estomática da rasteira (caso B) nunca abaixo de rsmin/LAI;
 20 e 21. folha seca com estômatos fechados sem receber calor latente além do orvalho (dossel e rasteira);
 22. convergência da rasteira sem gelo (no máximo 1 % dos subpassos sem convergir);
-23. a entalpia de uma coluna que congela cai o que saiu pelo topo (2 %);
+23. a entalpia de uma coluna que congela cai o que saiu pelo topo (0,2 %);
 24. o congelamento não cria água, com o subpasso de 300 s;
 25. a umidade do ar usada pela rasteira é a do ar (A1);
 26. com orvalho na rasteira, `rpp = 1` (F3);
