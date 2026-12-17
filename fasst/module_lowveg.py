@@ -236,12 +236,12 @@ def lowveg_met(
     # (ver nota de dependência de ordem de chamada no docstring do módulo).
     state.uaf = 0.83 * state.sigfl * dmet[2] * state.sqrt_chnf + (1.0 - state.sigfl) * dmet[2]
 
-    if state.uaf > 0.2:
-        cf = (1.0 + 0.3 / state.uaf) * 0.01
-        ra = 1.0 / (cf * state.uaf)
-    else:
-        cf = 0.01
-        ra = 0.0
+    # Deardorff em todo o intervalo: cf·uaf = 0,01·(uaf + 0,3). Abaixo de 0,2 m/s o Fortran usava cf = 0,01
+    # e ra = 0: rpp = 0 (sem transpiração) e troca indo a zero com o vento.
+    # ponytail: o piso de 1 cm/s em uaf só evita a divisão por zero.
+    state.uaf = max(state.uaf, 1e-2)
+    cf = (1.0 + 0.3 / state.uaf) * 0.01
+    ra = 1.0 / (cf * state.uaf)
 
     cf = _anint(state.sigfl * cf, 20)
 
