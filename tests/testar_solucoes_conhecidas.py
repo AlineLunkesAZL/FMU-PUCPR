@@ -715,6 +715,43 @@ def teste_orvalho_rasteira():
                 f"{min(rpps, default=float('nan')):.3g} (tem de ser 1)")
 
 
+def teste_energia_coluna_rasteira():
+    """Coluna solo + folhagem só com condução e fluxos constantes no topo do solo e na folha: o calor guardado
+    em cada subpasso (com o delzt que o soil_tmp recebe; a altura da folhagem muda) é a soma dos dois fluxos,
+    cada um uma vez."""
+    K, C, QG, QF = 1.0, 2.0e6, 20.0, 30.0
+    trocas = nucleo_conducao(K, C, 0.0, 0.0)
+    se0, guardado, k = npm.surfenergy, {}, 0
+
+    def surfenergy(*a, **kw):
+        return dataclasses.replace(se0(*a, **kw), isurfg=QG, isurff=QF, disurfg=0.0, disurff=0.0,
+                                   disurffg=0.0, disurfgf=0.0)
+    st_tmp, th = trocas["soil_tmp"], trocas["th_param"]
+
+    def th_param(st, *a, **kw):
+        r = th(st, *a, **kw)
+        for i in range(st.nnodes + 1, st.ntemp + 1):
+            st.grspheat[i] = C                     # ρc constante também na folha: o balanço fica exato
+        return r
+
+    def soil_tmp(st, *a):
+        r = st_tmp(st, *a)
+        dz, told, ii = a[13], a[14], a[-2]
+        guardado[(k, ii)] = C * sum(float(dz[i]) * float(st.stt[i] - told[i]) for i in range(1, st.ntemp + 1))
+        return r                                   # a última iteração do subpasso é a que fica
+    trocas.update(surfenergy=surfenergy, soil_tmp=soil_tmp, th_param=th_param)
+
+    with trocar(**trocas):
+        m = FasstStep(parametros("B"), forcante(0, 10.0))
+        for k in range(48):
+            m.step(None if k == 0 else forcante(k, 10.0))
+        assert m.state.ntemp == m.state.nnodes + 1
+    razao = sum(v for (h, _), v in guardado.items() if h > 0) / ((QG + QF) * 3600.0 * 47)
+    ok = abs(razao - 1.0) <= 0.02
+    return ok, (f"47 h: ΔH/∫(fluxo do solo + fluxo da folha) = {razao:.3f} (limite 1 ± 0,02; "
+                f"com o fluxo do solo contado duas vezes, {(2 * QG + QF) / (QG + QF):.2f})")
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
@@ -739,7 +776,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("23 entalpia no congelamento", teste_entalpia_congelamento, False),
           ("24 água no congelamento", teste_agua_no_congelamento, True),
           ("25 umidade do ar na rasteira", teste_umidade_do_ar_rasteira, True),
-          ("26 orvalho na rasteira", teste_orvalho_rasteira, True)]
+          ("26 orvalho na rasteira", teste_orvalho_rasteira, True),
+          ("27 energia da coluna com rasteira", teste_energia_coluna_rasteira, False)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
