@@ -119,6 +119,7 @@ import fasst.fasst_main as fm  # noqa: E402
 import fasst.new_profile as npm  # noqa: E402
 import fasst.soil_tmp as stm  # noqa: E402
 from fasst.constants import LHFUS, TREF  # noqa: E402
+from fasst.functions import Phase, thconds  # noqa: E402
 from fasst.fasst_step import FasstStep, LowVegetation  # noqa: E402
 
 SIGMA = 5.67e-8
@@ -174,7 +175,7 @@ def prof(st, i):
 
 
 def entalpia(st):
-    """Entalpia da coluna com os volumes que o soil_tmp usa: delzs, e meio espaçamento no fundo e no topo (B8; vale para solo exposto)."""
+    """Entalpia da coluna com os volumes que o soil_tmp usa: delzs, e meio espaçamento no fundo e no topo (B8, C4)."""
     n = st.nnodes
     dz = [float(st.delzs[i]) for i in range(1, n)] + [0.5 * float(st.nz[n] - st.nz[n - 1])]
     dz[0] *= 0.5
@@ -360,9 +361,8 @@ def teste_volume_no_superficie():
 
 
 def teste_volumes_do_fundo():
-    """B8: fundo e topo do solo sao fronteiras. Com solo nu (caso A) os volumes dos nos 1 a nnodes somam a
-    coluna. Com rasteira (caso B) so o fundo: os nos 1 a nnodes-1 vao ate o meio do ultimo intervalo; o no
-    de cima ainda leva metade da folhagem (C4, teste 7)."""
+    """B8: fundo e topo do solo sao fronteiras; a soma dos volumes dos nos 1 a nnodes tem de dar a
+    profundidade da coluna, com solo nu (caso A, o no de cima e o ntemp) e com rasteira (caso B)."""
     met = ler_met(MET)
     original = fm.soil_tmp
     ok, partes = True, []
@@ -378,10 +378,7 @@ def teste_volumes_do_fundo():
             m = FasstStep(parametros(caso), registro(met[0]))
             m.step(None)
         zt, delzt, n = visto["zt"], visto["delzt"], visto["n"]
-        if caso == "A":
-            soma, coluna = sum(delzt[1:n + 1]), zt[n] - zt[1]
-        else:
-            soma, coluna = sum(delzt[1:n]), 0.5 * (zt[n] + zt[n - 1]) - zt[1]
+        soma, coluna = sum(delzt[1:n + 1]), zt[n] - zt[1]
         ok = ok and abs(soma - coluna) <= 1e-6
         partes.append(f"caso {caso}: volumes {soma:.4f} m, coluna {coluna:.4f} m")
     return ok, "; ".join(partes)
@@ -644,8 +641,8 @@ def teste_entalpia_congelamento():
         st = m.state
         razao = (entalpia(st) - H0) / (Q * 3600.0 * 47)
         gelo = sum(1 for i in range(1, st.nnodes + 1) if st.ice[i] > 1e-6)
-    ok = abs(razao - 1.0) <= 0.02 and gelo > 0       # hoje 1,027 (era 3,78): causa da sobra nao confirmada
-    return ok, f"47 h: ΔH/∫q = {razao:.3f} (limite 1 ± 0,02); {gelo} nós com gelo"
+    ok = abs(razao - 1.0) <= 0.002 and gelo > 0      # era 3,78, depois 1,026 (heave esticava as camadas)
+    return ok, f"47 h: ΔH/∫q = {razao:.3f} (limite 1 ± 0,002); {gelo} nós com gelo"
 
 
 def teste_agua_no_congelamento():
@@ -828,11 +825,35 @@ def teste_ar_calmo_rasteira():
                 f"cf·uaf difere de Deardorff em até {erro:.2e} m/s (limite 1e-6); rpp mínimo {rpp:.3g} (tem de ser > 0)")
 
 
+def teste_condutividade_congelado():
+    """B3: solo congelado segue Johansen/CLM5 (eqs. 2.6.78 e 2.6.83): Ke = Sr com água + gelo, e os poros do
+    ksat divididos entre líquido e gelo. Comparado com o nó saturado sem gelo, sem depender dos sólidos."""
+    m = modelo([(0.0, 1.0), (2.0, 1.0)], 0.3, 1.0)
+    st = m.state
+    i, zeros = st.nnodes - 1, [0.0] * len(st.stt)
+    n, seco = float(st.nsoilp[i][2]), float(st.nsoilp[i][6])
+
+    def k(liq, gelo, t):
+        st.soil_moist[i], st.ice[i], st.stt[i], st.wvc[i] = liq, gelo, t, 0.0
+        fm.th_param(st, i, 0.0, 0.0, zeros, zeros)
+        return float(st.grthcond[i])
+
+    agua = k(n, 0.0, TREF + 1e-3)
+    cheio = k(0.0, n, TREF - 1e-3)
+    meio = k(0.0, 0.5 * n, TREF - 1e-3)
+    misto = k(0.5 * n, 0.5 * n, TREF)
+    razao = float(thconds(TREF, Phase.ICE)) / float(thconds(TREF, Phase.WATER))
+    pior = max(abs(cheio / (agua * razao ** n) - 1.0), abs(meio / (0.5 * (seco + cheio)) - 1.0),
+               abs(misto / (agua * razao ** (0.5 * n)) - 1.0))
+    return pior <= 1e-2, (f"k seco {seco:.2f}, saturado líquido {agua:.2f}, saturado gelado {cheio:.2f}, meio gelado "
+                          f"{meio:.2f} W/mK; maior desvio do CLM5 {pior:.3f} (limite 0,01)")
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
           ("6 capacidade da folhagem", teste_capacidade_folhagem, False),
-          ("7 volume do nó de superfície", teste_volume_no_superficie, False),
+          ("7 volume do nó de superfície", teste_volume_no_superficie, True),
           ("8b volumes do fundo", teste_volumes_do_fundo, True),
           ("8 subpasso estável", teste_subpasso_estavel, True),
           ("9 evaporação remove água", teste_evaporacao_remove_agua, False),
@@ -849,14 +870,15 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("20 folha fechada do dossel", teste_folha_fechada_dossel, False),
           ("21 folha fechada da rasteira", teste_folha_fechada_rasteira, True),
           ("22 convergência da rasteira sem gelo", teste_convergencia_rasteira, True),
-          ("23 entalpia no congelamento", teste_entalpia_congelamento, False),
+          ("23 entalpia no congelamento", teste_entalpia_congelamento, True),
           ("24 água no congelamento", teste_agua_no_congelamento, True),
           ("25 umidade do ar na rasteira", teste_umidade_do_ar_rasteira, True),
           ("26 orvalho na rasteira", teste_orvalho_rasteira, True),
           ("27 energia da coluna com rasteira", teste_energia_coluna_rasteira, True),
           ("28 onda longa folha-solo", teste_onda_longa_folha_solo, True),
           ("29 jacobiano da folha leve", teste_jacobiano_folha_leve, True),
-          ("30 ar calmo na rasteira", teste_ar_calmo_rasteira, True)]
+          ("30 ar calmo na rasteira", teste_ar_calmo_rasteira, True),
+          ("31 condutividade do solo congelado", teste_condutividade_congelado, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

@@ -40,7 +40,7 @@ Fortran line ranges (transcription-doc Table 1)::
     1070-1614  MAIN LOOP over ii=1..step: sub_divide, albedo_emis, inner
                convergence loop (soil_moisture / soil_tmp / 2nd surfenergy
                / flow_param), sub-step closeout (3rd surfenergy at ii==step)
-    1619-1705  final freezing check; delzs/nz adjustment for ice volume
+    1619-1705  final freezing check; (delzs/nz heave adjustment switched off, see code)
     1707-1858  energy closure and outputs (sflux x1-3; melt; tot_moist;
                sumrunoff; infl_cum; commented debug diagnostics)
 
@@ -788,7 +788,6 @@ def new_profile(
     ph = 0.0
     sert = 0.0
     qtopv = 0.0
-    sumthick = 0.0
     state.melt[iw] = 0.0
     albedoi = 0.0
     emisi = 0.0
@@ -1458,9 +1457,9 @@ def new_profile(
         if i > ntemp:
             delzt[i] = 0.0
         elif nnodes <= i <= ntemp:
-            if i == nnodes == ntemp:
-                # B8 (pente fino, Etapa 2): com solo nu o no de cima e a superficie; seu volume e a metade
-                # da distancia ao vizinho. Com folhagem acima (C4) segue como no original, ate a Fase 4.
+            if i == nnodes:
+                # C4 e B8 (pente fino, Etapas 2 e 3): o no de cima do solo e a superficie; seu volume e
+                # so a metade de baixo, com ou sem folhagem acima.
                 delzt[i] = 5e-1 * (zt[i] - zt[i - 1])
             elif i == ntemp:
                 delzt[i] = zt[i] - zt[i - 1]
@@ -2082,72 +2081,20 @@ def new_profile(
     temp2 = state.stt[sn - 1]
     stempt = state.toptemp
 
-    # -- adjust node thickness for freezing/thawing (lines 1650-1705) --------
+    # -- freezing/thawing (lines 1650-1705) ----------------------------------
+    # O Fortran esticava delzs e nz dos nos com gelo (heave: 9% x gelo/porosidade) sem reduzir os teores
+    # por m3: a coluna ganhava agua, gelo e calor do nada (teste 23: 2,6% a mais). Geometria fixa.
+    # ponytail: heave desligado; para volta-lo, acumular o deslocamento em variavel propria, so de saida.
     if iflag == 1:
-        iceflag = 0
         for i in range(nnodes, 0, -1):
             if (state.ice[i] > EPS or state.ioo[i] > EPS) and (
                 state.node_type[i] != "WA" and state.node_type[i] != "AI"
             ):
-                # Fortran REUSES the single subroutine-scope `d1` local here
-                # (line 1656) -- the SAME variable surfenergy's latent-term
-                # denominator was stored into earlier. This deliberately
-                # overwrites it with an unrelated ice-expansion ratio; the
-                # leftover value (whichever assignment ran last in this
-                # `for i` loop, which counts down to i=1) is what flows into
-                # `d1` at the final sflux calls below (lines 1739/1749/1769),
-                # NOT surfenergy's value, whenever iflag == 1 here. Faithful
-                # to the source, not "fixed" -- do not give this its own
-                # variable.
+                # Fortran REUSES the single subroutine-scope `d1` local here (line 1656): its leftover value
+                # flows into the final sflux calls below. Faithful to the source.
                 d1 = (dense(TREF, 0.0, d1i) - dense(state.stt[i], 0.0, d2i)) / dense(
                     state.stt[i], 0.0, d2i
                 )
-                if i == nnodes:
-                    state.delzs[i] = state.delzs[i] + d1 * (state.ice[i] - state.ioo[i]) * state.delzs[
-                        i
-                    ] / state.nsoilp[i, 2]
-                    if state.delzs[i] < state.delzsi[i]:
-                        state.delzs[i] = state.delzsi[i]
-                    if state.ice[i] <= EPS and state.delzs[i] > state.delzsi[i]:
-                        state.delzs[i] = state.delzsi[i]
-                    state.delzs[i] = _round20(state.delzs[i])
-
-                    sumthick = state.delzs[i]
-                else:
-                    state.delzs[i] = state.delzs[i] + d1 * (state.ice[i] - state.ioo[i]) * state.delzs[
-                        i
-                    ] / state.nsoilp[i, 2]
-                    if state.delzs[i] < state.delzsi[i]:
-                        state.delzs[i] = state.delzsi[i]
-                    if state.ice[i] <= EPS and state.delzs[i] > state.delzsi[i]:
-                        state.delzs[i] = state.delzsi[i]
-                    state.delzs[i] = _round20(state.delzs[i])
-
-                    state.nz[i] = sumthick + 5e-1 * (state.nz[i + 1] - state.nz[i])
-                    state.nz[i] = _round20(state.nz[i])
-                    state.nz[i] = state.elev - state.nz[i]
-                    state.nz[i] = _round20(state.nz[i])
-
-                    sumthick = sumthick + state.delzs[i]
-                    sumthick = _round20(sumthick)
-            else:
-                if i == nnodes:
-                    sumthick = state.delzs[i]
-                else:
-                    state.nz[i] = sumthick + 5e-1 * (state.nz[i + 1] - state.nz[i])
-                    state.nz[i] = _round20(state.nz[i])
-                    state.nz[i] = state.elev - state.nz[i]
-                    state.nz[i] = _round20(state.nz[i])
-
-                    sumthick = sumthick + state.delzs[i]
-                    sumthick = _round20(sumthick)
-            if abs(state.delzs[i] - state.delzsi[i]) > EPS:
-                iceflag = 1
-
-        if iceflag == 0:
-            for i in range(1, nnodes + 1):
-                state.delzs[i] = state.delzsi[i]
-                state.nz[i] = state.nzi[i]
 
     # B1 (pente fino, Etapa 2): guarda o estado do FIM do ultimo subpasso. Com told/wvco/... (inicio do
     # subpasso) o 1o subpasso do registro seguinte refazia o ultimo do anterior: 11 de 12 subpassos por hora.

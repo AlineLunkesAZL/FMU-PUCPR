@@ -44,14 +44,14 @@ Com o sinal antigo do calor latente (no código do PR #15), o teste falha: 23/09
 
 ## `testar_solucoes_conhecidas.py`: soluções conhecidas
 
-Trinta casos, cada um com alguns segundos a meio minuto. A docstring do script descreve cada caso e seu limite:
+Trinta e um casos, cada um com alguns segundos a meio minuto. A docstring do script descreve cada caso e seu limite:
 1. degrau de fluxo num meio semi-infinito (erfc);
 2. estado estacionário linear;
 3. avanço da frente de congelamento (Stefan);
 4. resfriamento só por onda longa;
 5. princípio do máximo;
 6. capacidade térmica da folhagem da rasteira (caso B);
-7. volume do nó de cima do solo sob a rasteira (C4, em aberto); 8b. volumes do solo nas fronteiras (B8, corrigido na Fase 2);
+7. volume do nó de cima do solo sob a rasteira (C4, corrigido na Fase 4); 8b. volumes do solo somam a coluna (B8, corrigido na Fase 2);
 8. subpasso interno dentro do critério de estabilidade do próprio `initprofile`;
 9. evaporação do solo sob a rasteira removendo a água correspondente ao latente;
 10. interceptação da chuva pela rasteira;
@@ -64,14 +64,15 @@ Trinta casos, cada um com alguns segundos a meio minuto. A docstring do script d
 19. resistência estomática da rasteira (caso B) nunca abaixo de rsmin/LAI;
 20 e 21. folha seca com estômatos fechados sem receber calor latente além do orvalho (dossel e rasteira);
 22. convergência da rasteira sem gelo (no máximo 1 % dos subpassos sem convergir);
-23. a entalpia de uma coluna que congela cai o que saiu pelo topo (2 %);
+23. a entalpia de uma coluna que congela cai o que saiu pelo topo (0,2 %);
 24. o congelamento não cria água, com o subpasso de 300 s;
 25. a umidade do ar usada pela rasteira é a do ar (A1);
 26. com orvalho na rasteira, `rpp = 1` (F3);
 27. a coluna com rasteira guarda o fluxo do solo mais o da folha, cada um uma vez;
 28. a onda longa trocada entre folha e solo entra com sinais opostos nos dois;
 29. a folha leve com fluxo linear fica no equilíbrio (sinal do jacobiano do nó de cima);
-30. com vento fraco a folha da rasteira continua trocando (Deardorff).
+30. com vento fraco a folha da rasteira continua trocando (Deardorff);
+31. o solo congelado conduz como no CLM5 (água e gelo no número de Kersten).
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
 fluxo do fundo, para isolar a condução. Os casos 6, 7, 9, 10, 13, 15 a 18, 20 e 23 são FALHAS

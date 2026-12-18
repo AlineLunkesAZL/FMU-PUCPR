@@ -236,11 +236,13 @@ def th_param(state: FasstState, n, pdens, pdensnew, rhov, rhoda):
                 ke = _clamp(0.0, ke, 1.0)
 
                 if state.ice[i] > EPS:  # frozen
+                    # B3: CLM5 (eqs. 2.6.78 e 2.6.83). Ke = Sr com agua + gelo, e os poros do ksat divididos
+                    # entre liquido e gelo. O Fortran usava Sr so da agua: congelado conduzia como seco.
                     ki = thconds(state.stt[i], Phase.ICE)
-                    if state.soil_moist[i] > EPS:
-                        ksat = (ks ** ns) * (ki ** state.ice[i]) * (kw ** (np_ - state.ice[i]))  # W/m*K
-                    elif state.soil_moist[i] <= EPS:
-                        ksat = (ks ** ns) * (ki ** state.ice[i])
+                    agua_total = state.soil_moist[i] + state.ice[i]
+                    ke = _clamp(0.0, agua_total / state.nsoilp[i][9], 1.0)
+                    liq = np_ * state.soil_moist[i] / agua_total
+                    ksat = (ks ** ns) * (ki ** (np_ - liq)) * (kw ** liq)  # W/m*K
                 else:  # unfrozen
                     ksat = (kw ** np_) * (ks ** ns)  # W/m*K
 
