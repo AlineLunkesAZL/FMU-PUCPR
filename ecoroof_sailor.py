@@ -94,6 +94,12 @@ def latent_heat(t_k: float) -> float:
 # ---------------------------------------------------------------------------
 # parameters
 # ---------------------------------------------------------------------------
+def sigma_f_of(lai: float) -> float:
+    """Foliage cover: 0.9 - 0.7 exp(-0.75 LAI) (EnergyPlus reference).
+    Note that it does not go to 0 when LAI goes to 0 (it gives 0.2)."""
+    return 0.9 - 0.7 * math.exp(-0.75 * lai)
+
+
 @dataclass
 class SailorParams:
     """Material:RoofVegetation, plus the options of parity mode.
@@ -163,8 +169,8 @@ class SailorParams:
 
     @property
     def sigma_f(self) -> float:
-        """Foliage cover: 0.9 - 0.7 exp(-0.75 LAI)."""
-        return 0.9 - 0.7 * math.exp(-0.75 * self.lai)
+        """Foliage cover of the (initial or fixed) LAI."""
+        return sigma_f_of(self.lai)
 
 
 # ---------------------------------------------------------------------------
@@ -203,9 +209,11 @@ class BalanceResult:
 class _Air:
     """Everything that depends only on the weather of the step."""
 
-    def __init__(self, p: SailorParams, f: Forcing):
+    def __init__(self, p: SailorParams, f: Forcing, lai: Optional[float] = None):
         self.p = p
         self.f = f
+        self.lai = p.lai if lai is None else float(lai)   # LAI of this step
+        self.sf = sigma_f_of(self.lai)
         self.t_a = f.t_air_c + T0
         self.p_pa = f.p_mbar * 100.0
         self.e_a = max(0.0, min(1.0, f.rh_pct / 100.0)) * e_sat(self.t_a)
@@ -220,7 +228,7 @@ class _Air:
         self.chn_f = KV ** 2 / math.log((self.za - zd) / zo) ** 2
         self.chn_g = (1.0 / R_CH) * (KV / math.log(self.za / p.z0g_m)) ** 2
         w = max(WIND_FLOOR, f.wind)
-        sf = p.sigma_f
+        sf = self.sf
         self.waf = 0.83 * sf * w * math.sqrt(self.chn_f) + (1.0 - sf) * w
         self.cf = 0.01 * (1.0 + 0.3 / self.waf)
 
@@ -229,7 +237,7 @@ def _fluxes(air: _Air, t_f: float, t_g: float, theta_top: float, theta_root: flo
             i_s: float, i_ir: float):
     """F_f and F_g without the conduction term, and the pieces."""
     p = air.p
-    sf = p.sigma_f
+    sf = air.sf
     ef, eg = p.leaf_emissivity, p.soil_emissivity
     e1 = eg + ef - ef * eg
     m_g = max(0.0, min(1.0, theta_top / p.theta_sat))
@@ -251,7 +259,7 @@ def _fluxes(air: _Air, t_f: float, t_g: float, theta_top: float, theta_root: flo
         inv_f2 = (theta_root - p.theta_res) / (p.theta_sat - p.theta_res)
     f2 = 1.0 / max(inv_f2, 1e-3)             # guard: dry root zone, rs huge but finite
     f3 = 1.0                                  # g_d = 0 outside trees
-    rs = (p.rs_min / p.lai) * f1 * f2 * f3
+    rs = (p.rs_min / air.lai) * f1 * f2 * f3
     ra = 1.0 / (air.cf * air.waf)
     r_pp = ra / (ra + rs)
 
@@ -266,8 +274,8 @@ def _fluxes(air: _Air, t_f: float, t_g: float, theta_top: float, theta_root: flo
     q_g = m_g * qg_sat + (1.0 - m_g) * q_af
 
     # foliage
-    h_f = 1.1 * p.lai * rho_af * CP_AIR * air.cf * air.waf * (t_af - t_f)
-    l_f = (latent_heat(t_f) * p.lai * rho_af * air.cf * air.waf * r_pp * (q_af - qf_sat))
+    h_f = 1.1 * air.lai * rho_af * CP_AIR * air.cf * air.waf * (t_af - t_f)
+    l_f = (latent_heat(t_f) * air.lai * rho_af * air.cf * air.waf * r_pp * (q_af - qf_sat))
 
     # ground: stability correction from the bulk Richardson number.
     # CHECK: the formulas of the reference are images that could not be read
@@ -388,10 +396,28 @@ class EcoRoofColumn:
         self.theta_root = min(max(th_root, params.theta_res), params.theta_sat)
         self.t_f = float(t_init_k)
         self.t_g = float(t_init_k)
+        self.lai = float(params.lai)                   # current LAI (fixed, or set by a LAI model)
         self.runoff_mm = 0.0                           # accumulated, mm
         self.ev_g = 0.0                                # soil evaporation of the last step, kg/m2/s
         self.ev_f = 0.0                                # transpiration of the last step, kg/m2/s
         self.last: Optional[BalanceResult] = None
+
+    def set_lai(self, lai: float):
+        if not (lai > 0.0):
+            raise ValueError("LAI must be > 0, got %r" % lai)
+        self.lai = float(lai)
+
+    def reference_temperature(self, ref_depth_m: float = 0.2) -> float:
+        """Substrate temperature (K) at min(ref_depth_m, depth/2), interpolated
+        between cell centers. FASST takes the node with 0.1 < depth < 0.3 m,
+        which does not exist in a roof of a few centimeters."""
+        z = min(float(ref_depth_m), 0.5 * self.depth)
+        return float(np.interp(z, self.z, self.t_soil))
+
+    def root_saturation(self) -> float:
+        """Relative saturation of the root zone, (theta - res) / (sat - res), in [0, 1]."""
+        p = self.p
+        return (self.theta_root - p.theta_res) / (p.theta_sat - p.theta_res)
 
     # -- thermal properties of each cell (depend on the moisture of its layer)
     def _props(self):
@@ -448,7 +474,7 @@ class EcoRoofColumn:
         p = self.p
         if dt_s <= 0.0:
             raise ValueError("dt_s must be > 0")
-        air = _Air(p, forcing)
+        air = _Air(p, forcing, self.lai)
         k, c = self._props()
         a, b, r0, r1 = self._column_response(dt_s, k, c, t_bottom_k)
         res = solve_surface(air, self.t_f, self.t_g, self.theta_top,
