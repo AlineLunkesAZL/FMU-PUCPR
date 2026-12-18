@@ -72,17 +72,20 @@ The previous record (`iw - 1`) is already in the series, nothing is copied.
 It returns a dictionary with the outputs, named like the columns of the
 output files of `write_outputs.py` (see `FasstStep.OUTPUTS`).
 
-Parity mode (11/12)
--------------------
+Parity mode (11/12), dynamic LAI (18/12)
+----------------------------------------
 `FasstParameters(parity_mode=True, parity_lai=...)` makes the object run the
 EcoRoof (Sailor 2008) balances of `ecoroof_sailor.py` instead of `fasst_main`:
 foliage and ground energy balance, two-layer moisture balance and conduction in
 the substrate, with a FIXED LAI. It exists to compare the FMU with an
 EnergyPlus EcoRoof run on the same weather. With `parity_mode=False` (default)
 nothing of this runs and the object is the one validated against the driver.
-In parity mode the FASST tables are not opened and `fasst_main` is not called;
-the substrate comes from `layers` (total thickness) and the Sailor properties
-(`parity`, LAI included), and `step()` needs TMP, RH, WS, AP, TSOL, IR and PREC.
+With `parity_lai_model=LaiParams(lai_min, lai_max)` the LAI is not fixed: it
+is recomputed at every record from the substrate temperature (FASST rule), see
+`lai_dynamic.py`. In parity mode the FASST tables are not opened and
+`fasst_main` is not called. The substrate comes from `layers` (total
+thickness) and the Sailor properties (`parity`, LAI included), and `step()`
+needs TMP, RH, WS, AP, TSOL, IR and PREC.
 
 What is NOT here
 ----------------
@@ -113,7 +116,8 @@ from typing import Mapping, Optional, Sequence, Tuple, Union
 import numpy as np
 
 from .ecoroof_sailor import (SIGMA_SB, T0 as SAILOR_T0, EcoRoofColumn, Forcing,
-                             SailorParams, latent_heat)
+                             SailorParams, latent_heat, sigma_f_of)
+from .lai_dynamic import LaiModel, LaiParams
 from .constants import EPS, MAXCOL, MAXL, MAXN, MOVERLAP, NCLAYERS, PI, SPFLAG, TREF
 from .fasst_driver import MET_COL, _aint, _anint, allocate_run_arrays
 from .fasst_main import FasstMainState, fasst_main
@@ -240,6 +244,10 @@ class FasstParameters:
     parity_lai: Optional[float] = None        # fixed LAI; overrides `parity.lai` when given
     parity: Optional[SailorParams] = None     # vegetation/substrate of the EcoRoof; None = defaults
     parity_substep_s: Optional[float] = 600.0 # inner step (s) with the weather held, None = one per step
+    # Dynamic LAI (18/12). None = the LAI is fixed (`parity_lai` or `parity.lai`).
+    # With a `LaiParams`, the LAI follows the FASST rule (plus the proposed
+    # adjustments chosen there) and `parity_lai` must not be given. See `lai_dynamic.py`.
+    parity_lai_model: Optional[LaiParams] = None
 
 
 # ---------------------------------------------------------------------------
@@ -633,6 +641,8 @@ class FasstStep:
         self._parity = EcoRoofColumn(depth, sp, t0, p.initial_temperatures,
                                      p.initial_moistures)
         self._parity_params = sp
+        self._lai_model = (LaiModel(p.parity_lai_model, p.lat)
+                           if p.parity_lai_model is not None else None)
 
     def _step_parity(self, weather, dt_hours, bottom_temp_c=None):
         p = self.params
@@ -668,6 +678,12 @@ class FasstStep:
         sub = p.parity_substep_s
         n_sub = 1 if not sub else max(1, int(math.ceil(dt / float(sub) - 1e-9)))
         col = self._parity
+        if self._lai_model is not None:
+            # one LAI per record, from the state at the start of the record (as FASST does)
+            lp = p.parity_lai_model
+            sat = col.root_saturation() if lp.water_stress_s_crit is not None else None
+            col.set_lai(self._lai_model.update(col.reference_temperature(lp.ref_depth_m),
+                                               int(w["DOY"]), dt, sat))
         t_bottom = None
         if bottom_temp_c is not None:
             if not (-60.0 < float(bottom_temp_c) < 100.0):
@@ -694,7 +710,7 @@ class FasstStep:
         step. What FASST has and EcoRoof does not is NaN."""
         sp = self._parity_params
         col = self._parity
-        sf = sp.sigma_f
+        sf = sigma_f_of(col.lai)
         nan = float("nan")
         i_s, i_ir = w["TSOL"], w["IR"]
         sup = i_s * (sf * sp.leaf_albedo + (1.0 - sf) * sp.soil_albedo)
@@ -718,8 +734,10 @@ class FasstStep:
             "ATTmp": float(w["TMP"] + SAILOR_T0), "ASTmp": float(r.t_af),
             # extras of parity mode (EcoRoof names)
             "Hf": acc["h_f"], "Lf": acc["l_f"], "Hg": acc["h_g"], "Lg": acc["l_g"],
-            "RunoffMm": float(col.runoff_mm), "LAI": float(sp.lai),
+            "RunoffMm": float(col.runoff_mm), "LAI": float(col.lai),
             "SigmaF": float(sf), "WetFactor": float(r.r_pp),
+            "LaiTarget": float(self._lai_model.target if self._lai_model else col.lai),
+            "Ftg": float(self._lai_model.ftg if self._lai_model else nan),
         }
         return out
 
@@ -829,6 +847,12 @@ class FasstStep:
         if p.min_deltat_s is not None and p.min_deltat_s <= 0.0:
             raise ValueError("min_deltat_s must be None or > 0")
 
+        if p.parity_lai_model is not None:
+            if not p.parity_mode:
+                raise ValueError("parity_lai_model needs parity_mode=True")
+            if p.parity_lai is not None:
+                raise ValueError("give parity_lai (fixed LAI) or parity_lai_model "
+                                 "(dynamic LAI), not both")
         if p.parity_mode:
             if p.parity_lai is not None and p.parity_lai <= 0.0:
                 raise ValueError("parity_lai must be > 0 (fixed LAI)")
