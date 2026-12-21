@@ -825,6 +825,68 @@ def teste_ar_calmo_rasteira():
                 f"cf·uaf difere de Deardorff em até {erro:.2e} m/s (limite 1e-6); rpp mínimo {rpp:.3g} (tem de ser > 0)")
 
 
+def _troca_da_folha(ws, horas=8):
+    """Uma linha por chamada do lowveg_met no caso B com vento constante ws, para os testes 32 a 35."""
+    import fasst.surfenergy as sfe
+    from fasst.functions import spheats
+    lv0, sf0, regs = fm.lowveg_met, sfe.sflux, []
+
+    def lv(st, *a):
+        r, d, v = lv0(st, *a), a[-2], st.vegl_type           # d = dmet 0-based: [0] sol, [2] vento
+        f1 = 1.0 / min(1.0, max(1e-6, (4e-3 * d[0] + 5e-3) / (0.81 * (4e-3 * d[0] + 1.0))))
+        agua, murcha, cheio = (sum(float(st.rk[v, i]) * float(x[i]) for i in range(1, st.nnodes + 1))
+                               for x in (st.soil_moist, st.nsoilp[:, 16], st.nsoilp[:, 17]))
+        f2 = max(min(1.0, (agua - murcha) / (cheio - murcha)), 1e-6)
+        w = max(2.0, d[2])
+        regs.append(dict(uaf=float(st.uaf), cf=float(r[1]), rsl=float(st.rsl),
+                         rsl_doc=float(st.veg_prp[v, 1]) / st.lail * f1 / f2 if st.ftemp > TREF else 0.0,
+                         uaf_doc=0.83 * st.sigfl * w * st.sqrt_chnf + (1.0 - st.sigfl) * w,
+                         vento=1.1 * st.lail * float(r[1]) * float(spheats(a[-3], Phase.DRY_AIR)) * st.uaf * float(r[0])))
+        return r
+
+    def sf(state, vflag, *a):
+        regs[-1][("sh_solo", "sh_folha")[vflag]] = float(a[11])
+        return sf0(state, vflag, *a)
+    fm.lowveg_met, sfe.sflux = lv, sf                         # só no surfenergy: uma chamada por lowveg_met
+    try:
+        met = [forcante(k, 15.0, ws=ws, rh=50.0) for k in range(horas)]
+        m = FasstStep(parametros("B"), met[0])
+        for k in range(horas):
+            m.step(None if k == 0 else met[k])
+    finally:
+        fm.lowveg_met, sfe.sflux = lv0, sf0
+    return regs
+
+
+def teste_cf_da_folha():
+    """TR-04-25, eq. 10: Cf = 0,01·(1 + 0,3/Waf), sem a cobertura sigma_f."""
+    pior = max(abs(r["cf"] / (0.01 * (1.0 + 0.3 / r["uaf"])) - 1.0) for r in _troca_da_folha(3.0))
+    return pior <= 1e-6, f"rasteira, 8 h: Cf difere da eq. 10 do TR-04-25 em até {100 * pior:.3g} %"
+
+
+def teste_estomatos_sem_deficit():
+    """TR-04-25, eq. 19 e Tabela 2: gD = 0 na vegetação baixa, então rs = rsmin/LAI·f1·f2, sem o déficit de vapor."""
+    pior = max(abs(r["rsl"] - r["rsl_doc"]) / max(r["rsl_doc"], 1.0) for r in _troca_da_folha(3.0))
+    return pior <= 1e-6, f"rasteira, 8 h, ar a 50 %: rs difere de rsmin/LAI·f1·f2 em até {100 * pior:.3g} %"
+
+
+def teste_vento_minimo_folhagem():
+    """TR-04-25, eq. 11: o vento acima da folhagem é de no mínimo 2 m/s."""
+    regs = _troca_da_folha(0.5)
+    pior = max(abs(r["uaf"] - r["uaf_doc"]) for r in regs)
+    return pior <= 1e-6, (f"rasteira, 8 h com vento de 0,5 m/s: Waf a partir de {min(r['uaf'] for r in regs):.3f} m/s; "
+                          f"difere da eq. 11 em até {pior:.3g} m/s")
+
+
+def teste_troca_sem_vento():
+    """TR-04-25, eqs. 7 e 32: 2 W/m²K somados à troca sensível da folha e do solo sob ela."""
+    regs = [r for r in _troca_da_folha(0.5) if "sh_folha" in r]
+    pior = max(abs(r["sh_folha"] - r["vento"] - 2.0) for r in regs)
+    solo = min(r["sh_solo"] for r in regs)
+    return pior <= 1e-3 and solo >= 2.0, (f"rasteira, 8 h com vento de 0,5 m/s: a parcela sem vento da folha difere de 2 em até "
+                                          f"{pior:.3g} W/m²K; coeficiente do solo a partir de {solo:.3g} (tem de ser >= 2)")
+
+
 def teste_condutividade_congelado():
     """B3: solo congelado segue Johansen/CLM5 (eqs. 2.6.78 e 2.6.83): Ke = Sr com água + gelo, e os poros do
     ksat divididos entre líquido e gelo. Comparado com o nó saturado sem gelo, sem depender dos sólidos."""
@@ -878,7 +940,11 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("28 onda longa folha-solo", teste_onda_longa_folha_solo, True),
           ("29 jacobiano da folha leve", teste_jacobiano_folha_leve, True),
           ("30 ar calmo na rasteira", teste_ar_calmo_rasteira, True),
-          ("31 condutividade do solo congelado", teste_condutividade_congelado, True)]
+          ("31 condutividade do solo congelado", teste_condutividade_congelado, True),
+          ("32 Cf da folha", teste_cf_da_folha, False),
+          ("33 estômatos sem déficit de vapor", teste_estomatos_sem_deficit, False),
+          ("34 vento mínimo na folhagem", teste_vento_minimo_folhagem, False),
+          ("35 troca sem vento", teste_troca_sem_vento, False)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
