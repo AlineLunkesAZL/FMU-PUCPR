@@ -243,7 +243,8 @@ def lowveg_met(
     cf = (1.0 + 0.3 / state.uaf) * 0.01
     ra = 1.0 / (cf * state.uaf)
 
-    cf = _anint(state.sigfl * cf, 20)
+    # TR-04-25, eq. 10: sem sigma_f. O Fortran multiplicava por ele aqui, mas não na ra acima.
+    cf = _anint(cf, 20)
 
     c1 = vap_press(state, state.nnodes + 1, dmet[4] * 0.01, dmet[10])
     rhoaf = (c1 / RV + (dmet[10] * 1e2 - c1) / RD) / taf
