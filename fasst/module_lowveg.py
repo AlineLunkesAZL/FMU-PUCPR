@@ -233,7 +233,9 @@ def lowveg_met(
 
     # Velocidade do vento na folhagem (m/s). sqrt_chnf vem de low_veg_prop
     # (ver nota de dependência de ordem de chamada no docstring do módulo).
-    state.uaf = 0.83 * state.sigfl * dmet[2] * state.sqrt_chnf + (1.0 - state.sigfl) * dmet[2]
+    # O vento acima dela é de no mínimo 2 m/s (TR-04-25, eq. 11; o Fortran não tinha o mínimo).
+    vento = max(2.0, dmet[2])
+    state.uaf = 0.83 * state.sigfl * vento * state.sqrt_chnf + (1.0 - state.sigfl) * vento
 
     # Deardorff em todo o intervalo: cf·uaf = 0,01·(uaf + 0,3). Abaixo de 0,2 m/s o Fortran usava cf = 0,01
     # e ra = 0: rpp = 0 (sem transpiração) e troca indo a zero com o vento.
