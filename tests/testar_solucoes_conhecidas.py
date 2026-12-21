@@ -942,7 +942,7 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("30 ar calmo na rasteira", teste_ar_calmo_rasteira, True),
           ("31 condutividade do solo congelado", teste_condutividade_congelado, True),
           ("32 Cf da folha", teste_cf_da_folha, True),
-          ("33 estômatos sem déficit de vapor", teste_estomatos_sem_deficit, False),
+          ("33 estômatos sem déficit de vapor", teste_estomatos_sem_deficit, True),
           ("34 vento mínimo na folhagem", teste_vento_minimo_folhagem, False),
           ("35 troca sem vento", teste_troca_sem_vento, False)]
 

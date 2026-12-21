@@ -211,7 +211,6 @@ def lowveg_met(
     f1a = 0.0
     f2a = 0.0
     f2 = 0.0
-    f3 = 0.0
     max_wet = 0.0
     max_wetl = 0.0
     max_wets = 0.0
@@ -253,9 +252,9 @@ def lowveg_met(
     if state.hsaccum > EPS or state.hi > EPS or state.stls > EPS:
         f1i = 1
 
-    # A1: a umidade do ar (mixra, vpressa). Sem isto os dois saem 0 e o ar da folhagem sai seco.
+    # A1: a umidade do ar (mixra). Sem isto ela sai 0 e o ar da folhagem sai seco.
     ar = sp_humid(1 if state.hm > EPS else 0, dmet[10], dmet[3], dmet[4] * 1e-2, 0.0)
-    mixra, vpressa = ar.mixr, ar.vpress
+    mixra = ar.mixr
 
     c2 = 1.0
     # ph=c1 (pressão de vapor, Pa) -- ver "Ponto em aberto" no docstring
@@ -264,7 +263,6 @@ def lowveg_met(
     moist = sp_humid(f1i, dmet[10], state.ftemp, c2, c1)
     mixrf = moist.mixr
     dqdtf = moist.dmrdt  # 7o argumento de sp_humid e dmrdt, nao dqdt (sp_humid.py, ponto 8)
-    vpressf = moist.vpress
     wetbulbf = moist.wetbulb  # calculado, não utilizado adiante (ver Fortran)
 
     # Resistência estomática rs e transpiração máxima
@@ -303,16 +301,12 @@ def lowveg_met(
     ff = 1.0
     state.trmlm = 1.5e-7 * ff * state.trmlm
 
-    t1 = 3e-4 * (vpressf - vpressa)
-    if abs(vpressf - vpressa) > EPS and t1 < 50.0:
-        f3 = math.exp(t1)
-    else:
-        f3 = 1.0
-
+    # Sem o fator de déficit de vapor (f3): gD = 0 em toda vegetação baixa (TR-04-25, Tabela 2). O Fortran usava
+    # 0,03 hPa⁻¹, o valor da vegetação alta.
     # veg_prp[vegl_type, 1] == veg_prp(vegl_type,1) no Fortran: resistência
     # estomática mínima (srmin), coluna 1 da tabela de veg_propl.
     if state.lail > EPS and state.ftemp > TREF:
-        state.rsl = max(0.0, (state.veg_prp[state.vegl_type, 1] / state.lail) * f1 * f2 * f3)
+        state.rsl = max(0.0, (state.veg_prp[state.vegl_type, 1] / state.lail) * f1 * f2)
     else:
         state.rsl = 0.0
 
