@@ -44,7 +44,7 @@ Com o sinal antigo do calor latente (no código do PR #15), o teste falha: 23/09
 
 ## `testar_solucoes_conhecidas.py`: soluções conhecidas
 
-Trinta e um casos, cada um com alguns segundos a meio minuto. A docstring do script descreve cada caso e seu limite:
+Trinta e cinco casos, cada um com alguns segundos a meio minuto. A docstring do script descreve cada caso e seu limite:
 1. degrau de fluxo num meio semi-infinito (erfc);
 2. estado estacionário linear;
 3. avanço da frente de congelamento (Stefan);
@@ -72,7 +72,11 @@ Trinta e um casos, cada um com alguns segundos a meio minuto. A docstring do scr
 28. a onda longa trocada entre folha e solo entra com sinais opostos nos dois;
 29. a folha leve com fluxo linear fica no equilíbrio (sinal do jacobiano do nó de cima);
 30. com vento fraco a folha da rasteira continua trocando (Deardorff);
-31. o solo congelado conduz como no CLM5 (água e gelo no número de Kersten).
+31. o solo congelado conduz como no CLM5 (água e gelo no número de Kersten);
+32. coeficiente de troca da folha da rasteira sem sigma_f (TR-04-25, eq. 10);
+33. resistência estomática da rasteira sem o déficit de vapor (TR-04-25, Tabela 2: gD = 0);
+34. vento de no mínimo 2 m/s acima da folhagem (TR-04-25, eq. 11);
+35. 2 W/m²K de troca sem vento na folha e no solo sob ela (TR-04-25, eqs. 7 e 32).
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
 fluxo do fundo, para isolar a condução. Os casos 6, 7, 9, 10, 13, 15 a 18, 20 e 23 são FALHAS

@@ -742,13 +742,15 @@ def surfenergy(
 
     shmax = 2.0 if state.hm > EPS else 0.0
     sheatg = max(shmax, sdragcoeff * spheat * state.uaf * rhoag)  # W/m^2/K
+    if cf > 0.0:  # solo sob vegetação: 2 W/m²K sem vento, somados (TR-04-25, eq. 32); solo nu fica como está
+        sheatg = 2.0 + sdragcoeff * spheat * state.uaf * rhoag
     sheatg = _round20(sheatg)
 
     if abs(state.lail) <= EPS:
         sheatf = 0.0
     else:
-        shmax = 2.0 if state.hm > EPS else 0.0
-        sheatf = max(shmax, 1.1 * state.lail * cf * spheat * state.uaf * rhoaf)  # foliage W/m^2/K
+        # TR-04-25, eq. 7: os 2 W/m²K sem vento somam, com ou sem neve (o Fortran: máximo, e só com neve).
+        sheatf = 2.0 + 1.1 * state.lail * cf * spheat * state.uaf * rhoaf  # foliage W/m^2/K
     sheatf = _round20(sheatf)
 
     # -- heat loss due to precipitation (Jordan, CRREL Rep. 91-16) --------
