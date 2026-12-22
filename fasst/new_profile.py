@@ -459,6 +459,7 @@ from .constants import (
 from .functions import Phase, dense, head, maxinfiltrate, soilhumid, vap_press
 from .indices import DerivedMet as D
 from .indices import MetCol
+from .module_lowveg import interceptar
 from .sflux import sflux
 from .sp_humid import sp_humid
 from .state import FasstState
@@ -568,6 +569,8 @@ class NewProfileState:
     # not in the Fortran: (year, doy, hour, ii, iflag, errort, errorm, rhs_errort, rhs_errorm)
     # per non-converged sub-step. See module docstring, point 3.
     nao_convergidos: list = field(default_factory=list)
+    qtop: float = 0.0        # infiltração do último subpasso (m/s): metade dela ainda entra no seguinte
+    escoamento: float = 0.0  # água que passou do limite da poça desde o início (m); só diagnóstico
 
 
 @dataclass
@@ -632,6 +635,23 @@ def _mudar_fase(state, d1i, d2i) -> None:
         state.soil_moist[i] = max(0.0, state.soil_moist[i] - sinal * dm / rhow)
         state.stt[i] = state.stt[i] + sinal * dm * LHFUS / cap
         state.phead[i] = head(state, i, state.soil_moist[i])
+
+
+def _infiltrar(state: FasstState, save: NewProfileState, chega: float, plimit: float) -> float:
+    """Água na superfície do solo sem neve, num subpasso: devolve a infiltração (m/s) e atualiza a poça.
+
+    `chega` (m/s) é a chuva que alcança o solo mais o degelo. Entra o que cabe no nó de cima; o resto vai para a poça e,
+    acima de `plimit`, escorre. O fluxo é a média do subpasso anterior com o atual (Crank-Nicolson), então metade da
+    infiltração anterior ainda está por entrar e ocupa lugar.
+    """
+    n, dt = state.nnodes, state.deltat_fasst
+    cabe = (state.nsoilp[n, 24] - (state.soil_moist[n] + state.ice[n])) * state.delzs[n] / dt - 0.5 * save.qtop
+    agua = state.hpond / dt + chega
+    q = _round20(min(agua, max(0.0, float(cabe))))
+    poca = max(0.0, (agua - q) * dt)
+    save.escoamento += max(0.0, poca - plimit)
+    state.hpond = _round20(min(poca, plimit))
+    return q
 
 
 def new_profile(
@@ -1497,6 +1517,14 @@ def new_profile(
 
     ii = 0
     iter_ = 0
+    # Interceptação da rasteira (TR-04-25, eqs. 25, 26 e 38): no solo chega chuva − I + D. Aqui é só a estimativa
+    # para as contas do registro; a lâmina avança no laço dos subpassos.
+    intercepta = icase == 2 and state.sigfl > EPS
+    goteja = 0.0
+    state.interc = 0.0
+    if intercepta:
+        state.interc, goteja, _ = interceptar(state, dmet[6])
+        dmet[6] = dmet[6] - state.interc + goteja
     fe = surfenergy(state, ii, iter_, sn, kave, sthick, pdens, dmet, lowveg_met=lowveg_met)
     evaprate = fe.evapcm
     rhsurf = fe.rhsurf
@@ -1571,25 +1599,14 @@ def new_profile(
     if state.hm <= EPS and state.node_type[nnodes] != "WA":
         precip = rain
         if _aint(state.met[iw, MetCol.PT]) != 2:
-            precip = 0.0
+            precip = goteja
 
-        if precip > EPS and qtopv > EPS:
-            qtopv = 0.0
-
-        if state.hpond > EPS:
-            state.hpond = hpondi + (qtopv + precip) * state.deltat_fasst + simeltsm
-            extra = qtopv
-            qtopv = 0.0
-            if state.hpond < EPS:
-                extra = 0.0
-                qtopv = state.hpond * f2
-                state.hpond = 0.0
-
-            qtopi = state.hpond * f2
-            if state.hpond < EPS:
-                state.hpond = 0.0
-        else:
-            qtopi = precip + state.hpond * f2 + simeltsm * f2
+        # A infiltração e a poça são por subpasso, no laço (`_infiltrar`). O Fortran fazia a conta uma vez por
+        # registro: com o nó de cima cheio no começo da hora, a chuva da hora inteira sumia.
+        # E1: evaporar tira do solo (ou da poça) a água do próprio latente, que já é limitado pela umidade em
+        # rhsurf. O Fortran a limitava pela condutividade do vapor (~1e-15 m/s) e com o sinal trocado.
+        qtopv = 0.0 if state.hpond > EPS else evaprate
+        qtopi = precip + simeltsm * f2
     else:
         qtopi = state.hpond * f2 + simeltsm * f2
         if state.hm > EPS:
@@ -1599,8 +1616,11 @@ def new_profile(
     qtopv = _round20(qtopv)
 
     qtop = qtopi
+    conta_topo = state.hm <= EPS and state.node_type[nnodes] != "WA"
 
-    if state.node_type[nnodes] != "WA":
+    if conta_topo:
+        qtop = save.qtop
+    elif state.node_type[nnodes] != "WA":
         if state.hpond > EPS or state.nsoilp[nnodes, 24] - (
             state.soil_moist[nnodes] + state.ice[nnodes]
         ) < EPS:
@@ -1670,6 +1690,23 @@ def new_profile(
         sub_divide_fn(state, ii, delvar, delvar1, dmet)
 
         albedo_emis_fn(state, oldsd, dmet[1], dmet[8])
+
+        if intercepta:
+            state.interc, goteja, state.storll = interceptar(state, dmet[6])
+            dmet[6] = dmet[6] - state.interc + goteja
+
+        if conta_topo:
+            chega = dmet[6] if _aint(state.met[iw, MetCol.PT]) == 2 else goteja
+            novo = _infiltrar(state, save, chega + simeltsm * f2, plimit)
+            save.qtop = novo
+            tem_poca = state.hpond > EPS
+            if tem_poca:
+                qtopv = 0.0
+            if novo != qtop:
+                qtop = novo
+                qbot, save.klhtop, kvhtop, kvttop = flow_param_fn(
+                    state, 1, qtop, qtopv, simeltsm, zt, delzt
+                )
 
         iter_ = 0
         iflag = 0
@@ -1811,6 +1848,8 @@ def new_profile(
             isg, isf = fe.isurfg, fe.isurff
             disg, disf, disfg, disgf = fe.disurfg, fe.disurff, fe.disurffg, fe.disurfgf
             lh1 = fe.lh  # discarded -- see module docstring, point 11
+            if conta_topo and not tem_poca:
+                qtopv = evaprate
 
             # -- hydraulic parameters -----------------------------------------
             isn = 1
@@ -2017,6 +2056,9 @@ def new_profile(
             disg, disf, disfg, disgf = fe.disurfg, fe.disurff, fe.disurffg, fe.disurfgf
             state.lhes[iw] = fe.lh  # ONLY this call retains lh -- point 11
 
+            if conta_topo and not tem_poca:
+                qtopv = evaprate
+
             if state.node_type[nnodes] == "WA":
                 state.hpond = 0.0
                 overland = 0.0
@@ -2054,6 +2096,15 @@ def new_profile(
         y1[2] = isf
         y1[3] = state.sigfl
         y1[4] = mixrg
+
+        # ponytail: se a poça seca no meio do subpasso, o que faltar evaporar não sai do solo (< 0,01 mm).
+        if conta_topo and tem_poca:
+            state.hpond = max(0.0, _round20(state.hpond + evaprate * state.deltat_fasst))
+
+        # A lâmina avança a cada subpasso; o Fortran só a guardava no fim do registro, e os subpassos
+        # intermediários se perdiam.
+        if intercepta:
+            state.storll = state.stll
     # END OF MAIN LOOP -------------------------------------------------------
     # *************************************************************************
 
@@ -2107,6 +2158,8 @@ def new_profile(
 
     state.storll = state.stll
     state.storls = state.stls
+    if not conta_topo:
+        save.qtop = qtop
     save.airo = dmet[4]
 
     if state.newsd > EPS:

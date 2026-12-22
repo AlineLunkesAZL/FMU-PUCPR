@@ -209,9 +209,13 @@ def zero_parameters(state: FasstState) -> ZeroParamsOut:
     state.sqrt_chnf = 0.0
     state.trmlm = 0.0
     state.trmhm = 0.0
+    state.etrl = 0.0
+    state.etrh = 0.0
     state.rsl = 0.0
     state.storll = 0.0
     state.storls = 0.0
+    state.interc = 0.0
+    state.evap_lamina = 0.0
     state.sigfh = 0.0
     state.uaf = 0.0
     state.hfol_tot = 0.0

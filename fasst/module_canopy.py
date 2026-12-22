@@ -1354,6 +1354,7 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
     ff = 1.0
     state.trmhm = 1.5e-7 * state.sigfh * ff * state.trmhm                            # m/s
     state.trmhm = _anint(state.trmhm, 20)
+    state.etrh = 0.0
 
     # resistência estomática de cada camada
     # REF: http://www.ecmwf.int/research/ifsdocs/CY25r1/PHYSICS/
@@ -1433,6 +1434,9 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
         ef[i] = _anint(ef[i], 20)
         etr = min(state.trmhm, rptr * ep)                                     # transpiração da folha (m/s)
         etr = _anint(etr, 20)
+        # A água que as raízes cedem. Aqui ep < 0 quando a folha evapora.
+        # ponytail: o latente do dossel alto ainda sai grande demais (testes 18 e 20); o teto da eq. 28 segura.
+        state.etrh = min(state.trmhm, state.etrh + max(0.0, -rptr * ep))
 
         if stcs[i] > EPS:
             stcs[i] = stcs[i] - (ef[i] - etr) * (state.timstep * 3.6e3)         # m

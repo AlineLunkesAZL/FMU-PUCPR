@@ -281,11 +281,6 @@ def _round10(x: float) -> float:
     return _anint(x, 10)
 
 
-def _trunc10(x: float) -> float:
-    """Fortran ``aint(x*1d10)*1d-10`` -- used only on ``evapcm`` (line 282)."""
-    return _aint(x, 10)
-
-
 @dataclass
 class LowVegMetResult:
     """Expected return shape of the injected ``lowveg_met`` callable.
@@ -323,7 +318,7 @@ class SurfaceEnergy:
     """
 
     # -- Fortran intent(out), subroutine-argument order --------------------
-    evapcm: float     # surface evaporation/sublimation rate [m/s] -- AINT-truncated at 1e10
+    evapcm: float     # surface evaporation/sublimation rate [m/s] -- liquid water, < 0 evaporates
     rhsurf: float     # surface relative humidity [0..1]
     pheatf: float     # foliage precipitation heat coefficient [W/m^2/K] (from lowveg_met)
     pheatg: float     # ground precipitation heat coefficient [W/m^2/K]
@@ -650,6 +645,7 @@ def surfenergy(
         taf = dmet[D.TAIR_K]
         state.uaf = dmet[D.WIND]
         state.chnf = 0.0
+        state.etrl = 0.0
         d1 = 1.0
         mixraf = mixra
     else:
@@ -730,9 +726,8 @@ def surfenergy(
     # -- latent heat loss/gain, surface evaporation/sublimation -----------
     lheatg = ldragcoeff * lh * state.uaf * rhoag
     lheatg = _round10(lheatg)
-    # d1i == 0 (WATER_VAPOR) deterministically here -- doc point 9
-    evapcm = lheatg * (mixraf - rhsurf * mixrgrs) / (dense(stempt, 0.0, Phase.WATER_VAPOR) * lh)  # m/s
-    evapcm = _trunc10(evapcm)
+    # E3: em m/s de água líquida, negativo quando evapora (o Fortran dividia pela densidade do vapor).
+    evapcm = _round20(lheatg * (mixraf - rhsurf * mixrgrs) / (dense(TREF, 0.0, Phase.WATER) * lh))
 
     lhtf = state.lail * cf * lh * state.uaf * rhoaf  # W/m^2
     lhtf = _round20(lhtf)
@@ -773,7 +768,10 @@ def surfenergy(
         # doc point 10: all three of spheatr/pdens1/sheats can still be 0 here
         pheatg = spheatr * pdens1 * dmet[D.PRECIP_M] + sheats * pdens * dmet[D.SNOW_M]
 
-    pheatg = (1.0 - state.sigfl) * pheatg
+    # TR-04-25, eq. 39: a chuva que chega ao solo já vem sem a parte interceptada (new_profile). A neve
+    # segue com a fração descoberta do Fortran.
+    if not (icase == 2 and pt_code in (2.0, 4.0)):
+        pheatg = (1.0 - state.sigfl) * pheatg
     pheatg = _round20(pheatg)
 
     # -- shortwave-penetration fraction sfac -----------------------------

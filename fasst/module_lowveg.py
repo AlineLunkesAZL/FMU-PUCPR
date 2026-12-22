@@ -57,11 +57,9 @@ uma array compartilhada com o resto do projeto.
 compartilhado) arredonda para o inteiro mais próximo, metade para longe
 de zero (via `math.copysign`), reproduzindo `ANINT` do Fortran inclusive
 para valores negativos. `_fdiv` (mesma função de `sp_humid.py`/`snow.py`)
-protege duas divisões cujo denominador pode chegar a 0.0: `f2 =
-(f2a-min_wat)/(max_wat-min_wat)` (se `max_wat==min_wat`) e `ff =
-(stls/max_wets)`/`(stll/max_wetl)` dentro do expoente 2/3 (se
-`max_wets`/`max_wetl` ficarem em 0.0 por `pdens1<=eps` nunca ter
-disparado a atribuição real) — ver função para o comentário pontual.
+protege as divisões cujo denominador pode chegar a 0.0, como `f2 =
+(f2a-min_wat)/(max_wat-min_wat)` (se `max_wat==min_wat`) — ver função para
+o comentário pontual.
 
 Estado persistente entre chamadas (equivalente ao ``save`` do Fortran):
 ``stlli``, ``stlsi``, ``interco``, ``interc1o`` são campos de
@@ -159,6 +157,26 @@ def _list_items(line: str) -> list:
     return [t for t in re.split(r"[\s,]+", s) if t]
 
 
+def capacidade_lamina(state: FasstState) -> float:
+    """Água que a folhagem baixa segura, em m por área de solo: d_max·(LAI + SAI) (TR-04-25, eq. 27)."""
+    vt = state.vegl_type
+    return float(state.veg_prp[vt, 7] * (state.lail + state.veg_prp[vt, 8])) * 1e-3
+
+
+def interceptar(state: FasstState, chuva: float):
+    """Interceptação da chuva pela rasteira num subpasso (TR-04-25, eqs. 25 e 26), tudo por área de solo.
+
+    `chuva` é a taxa bruta, em m/s. Devolve (I, D, lâmina): taxas interceptada e gotejada (m/s) e a lâmina (m)
+    depois delas, sem alterar o estado. No solo chega chuva − I + D (eq. 38). Depende só do começo do subpasso,
+    então é a mesma em todas as iterações do Newton.
+    """
+    iaf = state.lail + state.veg_prp[state.vegl_type, 8]
+    interc = state.sigfl * (1.0 - math.exp(-min(50.0, 0.5 * iaf))) * chuva
+    lamina = state.storll + interc * state.deltat_fasst
+    goteja = max(0.0, lamina - capacidade_lamina(state))
+    return interc, goteja / state.deltat_fasst, lamina - goteja
+
+
 # ---------------------------------------------------------------------------
 # lowveg_met  (module_lowveg.F90, linhas 5-334)
 # ---------------------------------------------------------------------------
@@ -189,16 +207,9 @@ def lowveg_met(
     c2 = 0.0
     pdens = 0.0
     pdens1 = 0.0
-    qaf = 0.0
     rhoaf = 0.0
-    rpf = 0.0
-    rptr = 0.0
     ra = 0.0
-    ep = 0.0
-    ef = 0.0
-    etr = 0.0
     ff = 0.0
-    d1 = 0.0
     rpp = 0.0
     t1 = 0.0
     cf = 0.0
@@ -212,11 +223,9 @@ def lowveg_met(
     f2a = 0.0
     f2 = 0.0
     max_wet = 0.0
-    max_wetl = 0.0
     max_wets = 0.0
     interc = 0.0
     interc1 = 0.0
-    drip = 0.0
     drip1 = 0.0
     meltlv = 0.0
     pheatf = 0.0
@@ -300,8 +309,8 @@ def lowveg_met(
     # ponytail: o piso 1e-6 é só para a resistência ficar finita.
     f2 = 1.0 / max(f2, 1e-6)
 
-    ff = 1.0
-    state.trmlm = 1.5e-7 * ff * state.trmlm
+    # TR-04-25, eq. 28 (o nó congelado já entra com frl = 0).
+    state.trmlm = 1.5e-7 * state.sigfl * state.trmlm
 
     # Sem o fator de déficit de vapor (f3): gD = 0 em toda vegetação baixa (TR-04-25, Tabela 2). O Fortran usava
     # 0,03 hPa⁻¹, o valor da vegetação alta.
@@ -312,29 +321,42 @@ def lowveg_met(
     else:
         state.rsl = 0.0
 
-    if (ra + state.rsl) > EPS:
-        rpp = ra / (ra + state.rsl)
-    rpp = min(max(0.0, _anint(rpp, 20)), 1.0)
+    # Deardorff (1978): a parte molhada da folha, (lâmina/capacidade)^(2/3), evapora sem estômato no caminho.
+    # A eq. 17 do TR-04-25 dá rpp só da parte seca, e a lâmina perdia água sem a folha pagar a energia.
+    # `troca` é o latente da folha em m/s de água por unidade de (q_sat − q_af).
+    r0 = _fdiv(ra, ra + state.rsl)
+    cap = capacidade_lamina(state)
+    molhada = min(1.0, (state.stll / cap) ** (2.0 / 3.0)) if cap > EPS and state.stll > EPS else 0.0
+    troca = state.lail * cf * state.uaf * rhoaf / dense(wetbulba, 0.0, Phase.WATER)
+    fixo = (1.0 - 0.7 * state.sigfl) * mixra + 0.1 * state.sigfl * wetness * mixrgr
+    base = 1.0 - state.sigfl * (0.6 + 0.1 * (1.0 - wetness))
+    peso = 0.6 * state.sigfl
 
-    d1 = 1.0 - state.sigfl * (0.6 * (1.0 - rpp) + 0.1 * (1.0 - wetness))
-    qaf = (
-        (1.0 - 0.7 * state.sigfl) * mixra
-        + 0.6 * state.sigfl * rpp * mixrf
-        + 0.1 * state.sigfl * wetness * mixrgr
-    ) / d1
-
-    # F3: no orvalho (q_af > q_sat da folha) não há estômato no caminho: rpp = 1. O sinal de
-    # q_af − q_sat não depende de rpp, então basta recalcular d1 e q_af.
-    if qaf > mixrf:
+    # q_af = (fixo + peso·rpp·q_sat)/(base + peso·rpp); q_sat − q_af = seco/(base + peso·rpp), e o sinal
+    # não depende de rpp.
+    seco = mixrf * base - fixo
+    if seco < 0.0:
+        # F3: no orvalho não há estômato no caminho: rpp = 1, e a água fica na lâmina.
         rpp = 1.0
-        d1 = 1.0 - state.sigfl * 0.1 * (1.0 - wetness)
-        qaf = (
-            (1.0 - 0.7 * state.sigfl) * mixra
-            + 0.6 * state.sigfl * mixrf
-            + 0.1 * state.sigfl * wetness * mixrgr
-        ) / d1
-
-    ep = state.lail * cf * (rhoaf / dense(wetbulba, 0.0, Phase.WATER)) * state.uaf * (qaf - rpp * mixrf)
+        state.evap_lamina = troca * seco / (base + peso)
+        state.etrl = 0.0
+    else:
+        # A folha não transpira mais do que as raízes sustentam (TR-04-25, eq. 28): os estômatos fecham até lá, e a
+        # folha perde a energia só da água que o solo cede.
+        teto = state.trmlm
+        if troca * seco > teto * (base + peso):
+            r0 = min(r0, teto * base / (troca * seco - teto * peso))
+        rpp = r0 + molhada * (1.0 - r0)
+        evap = troca * molhada * seco / (base + peso * rpp)
+        resta = state.stll / state.deltat_fasst
+        if evap > resta:
+            # A lâmina acaba dentro do subpasso: a parte molhada que evapora exatamente o que resta.
+            molhada = resta * (base + peso * r0) / (troca * seco - resta * peso * (1.0 - r0))
+            rpp = r0 + molhada * (1.0 - r0)
+            evap = resta
+        state.evap_lamina = evap
+        state.etrl = troca * (rpp - molhada) * seco / (base + peso * rpp)
+    rpp = min(max(0.0, _anint(rpp, 20)), 1.0)
 
     pdens = dense(wetbulba, 0.0, Phase.WATER)
     spheat = spheats(wetbulba, Phase.WATER)
@@ -346,7 +368,6 @@ def lowveg_met(
     # capacidade de armazenamento por LAI (ddmax) e índice de área de caule
     # (sai) — não é um fator fixo, vem da tabela por tipo de vegetação.
     max_wet = state.veg_prp[state.vegl_type, 7] * (state.lail + state.veg_prp[state.vegl_type, 8])
-    max_wetl = _anint(max_wet * 1e-3, 20)
 
     if pdens1 > EPS:
         max_wets = (max_wet * 1e-3) * dense(state.ftemp, 0.0, Phase.WATER) / pdens1
@@ -356,10 +377,10 @@ def lowveg_met(
     if t1 > 50.0:
         t1 = 50.0
 
-    if pt1 == 2 or pt1 == 4:  # Chuva
-        interc = dmet[5] * (1.0 - math.exp(-t1))
-        interc = max(0.0, min(interc, max_wetl))
-    elif pt1 == 3:  # Neve
+    # A chuva é interceptada uma vez por subpasso, em new_profile (`interceptar`); aqui só entra o calor dela.
+    # ponytail: a neve segue como no Fortran, taxa somada como lâmina (E2); nenhum caso a exercita.
+    interc = state.interc
+    if pt1 == 3:  # Neve
         interc1 = dmet[5] * (1.0 - math.exp(-t1))
         interc1 = max(0.0, min(interc1, max_wets))
     elif pt2 == 3:  # Neve
@@ -408,71 +429,25 @@ def lowveg_met(
         if state.stls < 1e-4:
             state.stls = 0.0
 
-    state.stll += interc + meltlv
-    drip = 0.0
-    if state.stll > max_wetl:
-        drip = state.stll - max_wetl
-        state.stll = max_wetl
+    state.stll += meltlv
 
-    drip = _anint(drip, 20)
-    state.stll = _anint(state.stll, 20)
-    if state.stll < 1e-6:
-        state.stll = 0.0
+    # F5: o Fortran zerava a evaporação sempre que a folha evaporava, e somava à lâmina com o sinal trocado.
+    # O orvalho acima da capacidade goteja no subpasso seguinte (`interceptar`).
+    state.stll = max(0.0, state.stll - state.evap_lamina * state.deltat_fasst)
 
-    if rpp * mixrf >= qaf or state.trmlm <= EPS:
-        if f2 > min_wat and ep <= EPS:
-            ep = 0.0
-
-    if (state.rsl + ra) > EPS:
-        if state.stls > EPS:
-            # _fdiv: max_wets pode ficar em 0.0 (nunca atribuído de fato,
-            # se pdens1<=eps) enquanto stls>eps -- ver docstring do módulo.
-            ff = _fdiv(state.stls, max_wets) ** (2.0 / 3.0)
-        elif state.stll > EPS:
-            ff = _fdiv(state.stll, max_wetl) ** (2.0 / 3.0)
-
-        rpf = 1.0 - (state.rsl / (state.rsl + ra)) * (1.0 - ff)
-        rptr = (ra / (state.rsl + ra)) * (1.0 - ff)
-
-    rptr = min(max(0.0, _anint(rptr, 20)), 1.0)
-    rpf = min(rpf, 1.0)
-    rpf = _anint(rpf, 20)
-
-    ef = rpf * ep
-    etr = min(state.trmlm, rptr * ep)
-
-    if state.stls > EPS:
-        state.stls -= (ef - etr) * state.deltat_fasst
-        if state.stls < 1e-4:
-            state.stls = 0.0
-        if state.stls > max_wets:
-            drip1 += state.stls - max_wets
-            state.stls = max_wets
-    elif state.stll > EPS:
-        state.stll -= (ef - etr) * state.deltat_fasst
-        if state.stll < 1e-6:
-            state.stll = 0.0
-        if state.stll > max_wetl:
-            drip += state.stll - max_wetl
-            state.stll = max_wetl
-
-    drip = max(0.0, _anint(drip, 20))
-    state.stll = max(0.0, _anint(state.stll, 20))
     drip1 = max(0.0, _anint(drip1, 20))
     state.stls = max(0.0, _anint(state.stls, 20))
 
-    # Gotejamento redistribuído de volta ao fluxo de precipitação efetiva
-    # que chega ao solo (dmet(6)/dmet(7) no Fortran -> dmet[5]/dmet[6] aqui).
+    # Neve que cai da folhagem, de volta à precipitação que chega ao solo (dmet(7) no Fortran -> dmet[6]
+    # aqui). O gotejamento da chuva é de `interceptar`.
     # Nota de precisão: aqui o arredondamento usa k=15, não k=20 como no
     # restante da função — reproduz o Fortran original (anint(...*1d15)),
     # não é uma inconsistência da tradução.
-    dmet[5] += state.sigfl * drip / (state.timstep * 3600.0)
     dmet[6] += state.sigfl * drip1 / (state.timstep * 3600.0)
 
-    dmet[5] = _anint(dmet[5], 15)
     dmet[6] = _anint(dmet[6], 15)
 
-    pheatf = state.sigfl * (spheat * (pdens * interc) + spheat1 * (pdens1 * interc1))
+    pheatf = spheat * (pdens * interc) + state.sigfl * spheat1 * (pdens1 * interc1)  # interc já tem sigfl
     pheatf = _anint(pheatf, 20)
 
     return rhoaf, cf, pheatf, rpp, mixra, mixrf, dqdtf
