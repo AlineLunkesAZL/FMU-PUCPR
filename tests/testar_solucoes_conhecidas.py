@@ -571,7 +571,7 @@ def _lamina_na_folha(lamina, horas):
 
     def _fp(s, isn, qtop, *a, **k):
         if isn == 1 and sub[0] >= 1:
-            q[(s.iw, sub[0])] = qtop * s.deltat_fasst
+            q.setdefault((s.iw, sub[0]), qtop * s.deltat_fasst)   # a 1ª depois do surfenergy do subpasso
         return fp(s, isn, qtop, *a, **k)
 
     npm.surfenergy, fm.flow_param = _se, _fp
@@ -993,7 +993,7 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("8b volumes do fundo", teste_volumes_do_fundo, True),
           ("8 subpasso estável", teste_subpasso_estavel, True),
           ("9 evaporação remove água", teste_evaporacao_remove_agua, False),
-          ("10 interceptação", teste_interceptacao, False),
+          ("10 interceptação", teste_interceptacao, True),
           ("11 G das folhas esféricas", teste_g_esferica, True),
           ("12 conservação da radiação no dossel", teste_conservacao_radiacao_dossel, True),
           ("13 ar no dossel", teste_ar_no_dossel, False),

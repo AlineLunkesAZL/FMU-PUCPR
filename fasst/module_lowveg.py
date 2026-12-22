@@ -159,6 +159,26 @@ def _list_items(line: str) -> list:
     return [t for t in re.split(r"[\s,]+", s) if t]
 
 
+def capacidade_lamina(state: FasstState) -> float:
+    """Água que a folhagem baixa segura, em m por área de solo: d_max·(LAI + SAI) (TR-04-25, eq. 27)."""
+    vt = state.vegl_type
+    return float(state.veg_prp[vt, 7] * (state.lail + state.veg_prp[vt, 8])) * 1e-3
+
+
+def interceptar(state: FasstState, chuva: float):
+    """Interceptação da chuva pela rasteira num subpasso (TR-04-25, eqs. 25 e 26), tudo por área de solo.
+
+    `chuva` é a taxa bruta, em m/s. Devolve (I, D, lâmina): taxas interceptada e gotejada (m/s) e a lâmina (m)
+    depois delas, sem alterar o estado. No solo chega chuva − I + D (eq. 38). Depende só do começo do subpasso,
+    então é a mesma em todas as iterações do Newton.
+    """
+    iaf = state.lail + state.veg_prp[state.vegl_type, 8]
+    interc = state.sigfl * (1.0 - math.exp(-min(50.0, 0.5 * iaf))) * chuva
+    lamina = state.storll + interc * state.deltat_fasst
+    goteja = max(0.0, lamina - capacidade_lamina(state))
+    return interc, goteja / state.deltat_fasst, lamina - goteja
+
+
 # ---------------------------------------------------------------------------
 # lowveg_met  (module_lowveg.F90, linhas 5-334)
 # ---------------------------------------------------------------------------
@@ -216,7 +236,6 @@ def lowveg_met(
     max_wets = 0.0
     interc = 0.0
     interc1 = 0.0
-    drip = 0.0
     drip1 = 0.0
     meltlv = 0.0
     pheatf = 0.0
@@ -356,10 +375,10 @@ def lowveg_met(
     if t1 > 50.0:
         t1 = 50.0
 
-    if pt1 == 2 or pt1 == 4:  # Chuva
-        interc = dmet[5] * (1.0 - math.exp(-t1))
-        interc = max(0.0, min(interc, max_wetl))
-    elif pt1 == 3:  # Neve
+    # A chuva é interceptada uma vez por subpasso, em new_profile (`interceptar`); aqui só entra o calor dela.
+    # ponytail: a neve segue como no Fortran, taxa somada como lâmina (E2); nenhum caso a exercita.
+    interc = state.interc
+    if pt1 == 3:  # Neve
         interc1 = dmet[5] * (1.0 - math.exp(-t1))
         interc1 = max(0.0, min(interc1, max_wets))
     elif pt2 == 3:  # Neve
@@ -408,16 +427,7 @@ def lowveg_met(
         if state.stls < 1e-4:
             state.stls = 0.0
 
-    state.stll += interc + meltlv
-    drip = 0.0
-    if state.stll > max_wetl:
-        drip = state.stll - max_wetl
-        state.stll = max_wetl
-
-    drip = _anint(drip, 20)
-    state.stll = _anint(state.stll, 20)
-    if state.stll < 1e-6:
-        state.stll = 0.0
+    state.stll += meltlv
 
     if rpp * mixrf >= qaf or state.trmlm <= EPS:
         if f2 > min_wat and ep <= EPS:
@@ -450,29 +460,21 @@ def lowveg_met(
             state.stls = max_wets
     elif state.stll > EPS:
         state.stll -= (ef - etr) * state.deltat_fasst
-        if state.stll < 1e-6:
-            state.stll = 0.0
-        if state.stll > max_wetl:
-            drip += state.stll - max_wetl
-            state.stll = max_wetl
 
-    drip = max(0.0, _anint(drip, 20))
     state.stll = max(0.0, _anint(state.stll, 20))
     drip1 = max(0.0, _anint(drip1, 20))
     state.stls = max(0.0, _anint(state.stls, 20))
 
-    # Gotejamento redistribuído de volta ao fluxo de precipitação efetiva
-    # que chega ao solo (dmet(6)/dmet(7) no Fortran -> dmet[5]/dmet[6] aqui).
+    # Neve que cai da folhagem, de volta à precipitação que chega ao solo (dmet(7) no Fortran -> dmet[6]
+    # aqui). O gotejamento da chuva é de `interceptar`.
     # Nota de precisão: aqui o arredondamento usa k=15, não k=20 como no
     # restante da função — reproduz o Fortran original (anint(...*1d15)),
     # não é uma inconsistência da tradução.
-    dmet[5] += state.sigfl * drip / (state.timstep * 3600.0)
     dmet[6] += state.sigfl * drip1 / (state.timstep * 3600.0)
 
-    dmet[5] = _anint(dmet[5], 15)
     dmet[6] = _anint(dmet[6], 15)
 
-    pheatf = state.sigfl * (spheat * (pdens * interc) + spheat1 * (pdens1 * interc1))
+    pheatf = spheat * (pdens * interc) + state.sigfl * spheat1 * (pdens1 * interc1)  # interc já tem sigfl
     pheatf = _anint(pheatf, 20)
 
     return rhoaf, cf, pheatf, rpp, mixra, mixrf, dqdtf

@@ -459,6 +459,7 @@ from .constants import (
 from .functions import Phase, dense, head, maxinfiltrate, soilhumid, vap_press
 from .indices import DerivedMet as D
 from .indices import MetCol
+from .module_lowveg import interceptar
 from .sflux import sflux
 from .sp_humid import sp_humid
 from .state import FasstState
@@ -1497,6 +1498,14 @@ def new_profile(
 
     ii = 0
     iter_ = 0
+    # Interceptação da rasteira (TR-04-25, eqs. 25, 26 e 38): no solo chega chuva − I + D. Aqui é só a estimativa
+    # para as contas do registro; a lâmina avança no laço dos subpassos.
+    intercepta = icase == 2 and state.sigfl > EPS
+    goteja = 0.0
+    state.interc = 0.0
+    if intercepta:
+        state.interc, goteja, _ = interceptar(state, dmet[6])
+        dmet[6] = dmet[6] - state.interc + goteja
     fe = surfenergy(state, ii, iter_, sn, kave, sthick, pdens, dmet, lowveg_met=lowveg_met)
     evaprate = fe.evapcm
     rhsurf = fe.rhsurf
@@ -1571,7 +1580,7 @@ def new_profile(
     if state.hm <= EPS and state.node_type[nnodes] != "WA":
         precip = rain
         if _aint(state.met[iw, MetCol.PT]) != 2:
-            precip = 0.0
+            precip = goteja
 
         if precip > EPS and qtopv > EPS:
             qtopv = 0.0
@@ -1599,11 +1608,14 @@ def new_profile(
     qtopv = _round20(qtopv)
 
     qtop = qtopi
+    qtop_livre = intercepta
 
     if state.node_type[nnodes] != "WA":
         if state.hpond > EPS or state.nsoilp[nnodes, 24] - (
             state.soil_moist[nnodes] + state.ice[nnodes]
         ) < EPS:
+            # ponytail: com poça ou solo cheio a infiltração segue fixa no registro, como no Fortran.
+            qtop_livre = False
             qtop = max(
                 0.0,
                 (state.nsoilp[nnodes, 24] - (state.soil_moist[nnodes] + state.ice[nnodes]))
@@ -1670,6 +1682,18 @@ def new_profile(
         sub_divide_fn(state, ii, delvar, delvar1, dmet)
 
         albedo_emis_fn(state, oldsd, dmet[1], dmet[8])
+
+        if intercepta:
+            chove = _aint(state.met[iw, MetCol.PT]) == 2
+            state.interc, goteja, state.storll = interceptar(state, dmet[6])
+            dmet[6] = dmet[6] - state.interc + goteja
+            if qtop_livre:
+                novo = _round20(qtopi - precip + (dmet[6] if chove else goteja))
+                if novo != qtop:
+                    qtop = novo
+                    qbot, save.klhtop, kvhtop, kvttop = flow_param_fn(
+                        state, 1, qtop, qtopv, simeltsm, zt, delzt
+                    )
 
         iter_ = 0
         iflag = 0
@@ -2054,6 +2078,11 @@ def new_profile(
         y1[2] = isf
         y1[3] = state.sigfl
         y1[4] = mixrg
+
+        # A lâmina avança a cada subpasso; o Fortran só a guardava no fim do registro, e os subpassos
+        # intermediários se perdiam.
+        if intercepta:
+            state.storll = state.stll
     # END OF MAIN LOOP -------------------------------------------------------
     # *************************************************************************
 

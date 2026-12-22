@@ -773,7 +773,10 @@ def surfenergy(
         # doc point 10: all three of spheatr/pdens1/sheats can still be 0 here
         pheatg = spheatr * pdens1 * dmet[D.PRECIP_M] + sheats * pdens * dmet[D.SNOW_M]
 
-    pheatg = (1.0 - state.sigfl) * pheatg
+    # TR-04-25, eq. 39: a chuva que chega ao solo já vem sem a parte interceptada (new_profile). A neve
+    # segue com a fração descoberta do Fortran.
+    if not (icase == 2 and pt_code in (2.0, 4.0)):
+        pheatg = (1.0 - state.sigfl) * pheatg
     pheatg = _round20(pheatg)
 
     # -- shortwave-penetration fraction sfac -----------------------------

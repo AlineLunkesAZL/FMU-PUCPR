@@ -186,6 +186,7 @@ class FasstState:
     rsl: float = 0.0
     storll: float = 0.0
     storls: float = 0.0
+    interc: float = 0.0  # chuva interceptada pela rasteira, por área de solo (m/s)
     sqrt_chnf: float = 0.0
     sigfh: float = 0.0
     uaf: float = 0.0
