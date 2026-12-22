@@ -569,6 +569,8 @@ class NewProfileState:
     # not in the Fortran: (year, doy, hour, ii, iflag, errort, errorm, rhs_errort, rhs_errorm)
     # per non-converged sub-step. See module docstring, point 3.
     nao_convergidos: list = field(default_factory=list)
+    qtop: float = 0.0        # infiltração do último subpasso (m/s): metade dela ainda entra no seguinte
+    escoamento: float = 0.0  # água que passou do limite da poça desde o início (m); só diagnóstico
 
 
 @dataclass
@@ -633,6 +635,23 @@ def _mudar_fase(state, d1i, d2i) -> None:
         state.soil_moist[i] = max(0.0, state.soil_moist[i] - sinal * dm / rhow)
         state.stt[i] = state.stt[i] + sinal * dm * LHFUS / cap
         state.phead[i] = head(state, i, state.soil_moist[i])
+
+
+def _infiltrar(state: FasstState, save: NewProfileState, chega: float, plimit: float) -> float:
+    """Água na superfície do solo sem neve, num subpasso: devolve a infiltração (m/s) e atualiza a poça.
+
+    `chega` (m/s) é a chuva que alcança o solo mais o degelo. Entra o que cabe no nó de cima; o resto vai para a poça e,
+    acima de `plimit`, escorre. O fluxo é a média do subpasso anterior com o atual (Crank-Nicolson), então metade da
+    infiltração anterior ainda está por entrar e ocupa lugar.
+    """
+    n, dt = state.nnodes, state.deltat_fasst
+    cabe = (state.nsoilp[n, 24] - (state.soil_moist[n] + state.ice[n])) * state.delzs[n] / dt - 0.5 * save.qtop
+    agua = state.hpond / dt + chega
+    q = _round20(min(agua, max(0.0, float(cabe))))
+    poca = max(0.0, (agua - q) * dt)
+    save.escoamento += max(0.0, poca - plimit)
+    state.hpond = _round20(min(poca, plimit))
+    return q
 
 
 def new_profile(
@@ -1582,23 +1601,11 @@ def new_profile(
         if _aint(state.met[iw, MetCol.PT]) != 2:
             precip = goteja
 
-        if precip > EPS and qtopv > EPS:
+        # A infiltração e a poça são por subpasso, no laço (`_infiltrar`). O Fortran fazia a conta uma vez por
+        # registro: com o nó de cima cheio no começo da hora, a chuva da hora inteira sumia.
+        if precip > EPS and qtopv > EPS or state.hpond > EPS:
             qtopv = 0.0
-
-        if state.hpond > EPS:
-            state.hpond = hpondi + (qtopv + precip) * state.deltat_fasst + simeltsm
-            extra = qtopv
-            qtopv = 0.0
-            if state.hpond < EPS:
-                extra = 0.0
-                qtopv = state.hpond * f2
-                state.hpond = 0.0
-
-            qtopi = state.hpond * f2
-            if state.hpond < EPS:
-                state.hpond = 0.0
-        else:
-            qtopi = precip + state.hpond * f2 + simeltsm * f2
+        qtopi = precip + simeltsm * f2
     else:
         qtopi = state.hpond * f2 + simeltsm * f2
         if state.hm > EPS:
@@ -1608,14 +1615,14 @@ def new_profile(
     qtopv = _round20(qtopv)
 
     qtop = qtopi
-    qtop_livre = intercepta
+    conta_topo = state.hm <= EPS and state.node_type[nnodes] != "WA"
 
-    if state.node_type[nnodes] != "WA":
+    if conta_topo:
+        qtop = save.qtop
+    elif state.node_type[nnodes] != "WA":
         if state.hpond > EPS or state.nsoilp[nnodes, 24] - (
             state.soil_moist[nnodes] + state.ice[nnodes]
         ) < EPS:
-            # ponytail: com poça ou solo cheio a infiltração segue fixa no registro, como no Fortran.
-            qtop_livre = False
             qtop = max(
                 0.0,
                 (state.nsoilp[nnodes, 24] - (state.soil_moist[nnodes] + state.ice[nnodes]))
@@ -1684,16 +1691,18 @@ def new_profile(
         albedo_emis_fn(state, oldsd, dmet[1], dmet[8])
 
         if intercepta:
-            chove = _aint(state.met[iw, MetCol.PT]) == 2
             state.interc, goteja, state.storll = interceptar(state, dmet[6])
             dmet[6] = dmet[6] - state.interc + goteja
-            if qtop_livre:
-                novo = _round20(qtopi - precip + (dmet[6] if chove else goteja))
-                if novo != qtop:
-                    qtop = novo
-                    qbot, save.klhtop, kvhtop, kvttop = flow_param_fn(
-                        state, 1, qtop, qtopv, simeltsm, zt, delzt
-                    )
+
+        if conta_topo:
+            chega = dmet[6] if _aint(state.met[iw, MetCol.PT]) == 2 else goteja
+            novo = _infiltrar(state, save, chega + simeltsm * f2, plimit)
+            save.qtop = novo
+            if novo != qtop:
+                qtop = novo
+                qbot, save.klhtop, kvhtop, kvttop = flow_param_fn(
+                    state, 1, qtop, qtopv, simeltsm, zt, delzt
+                )
 
         iter_ = 0
         iflag = 0
@@ -2136,6 +2145,8 @@ def new_profile(
 
     state.storll = state.stll
     state.storls = state.stls
+    if not conta_topo:
+        save.qtop = qtop
     save.airo = dmet[4]
 
     if state.newsd > EPS:

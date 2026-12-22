@@ -1051,7 +1051,7 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("35 troca sem vento", teste_troca_sem_vento, True),
           ("36 balanço da lâmina", teste_balanco_da_lamina, True),
           ("37 lâmina seca com energia", teste_lamina_seca, True),
-          ("38 chuva com o solo cheio", teste_chuva_com_solo_cheio, False)]
+          ("38 chuva com o solo cheio", teste_chuva_com_solo_cheio, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
