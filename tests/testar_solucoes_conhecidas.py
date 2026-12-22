@@ -1016,6 +1016,49 @@ def teste_condutividade_congelado():
 
 
 # (nome, função, deve passar hoje?)
+def teste_raizes_tiram_a_transpiracao():
+    """Caso B, 3 a 40 h, sem chuva até a 41: a água que a coluna perde fora do topo e do fundo tem de ser a que a folha transpira
+    (latente da folha menos a evaporação da lâmina). Conta pelo fechamento da coluna, não pelo que o código pede."""
+    met = ler_met(MET)
+    m = FasstStep(parametros("B"), registro(met[0]))
+    st, S, sub = m.state, {}, [0]
+    se, fp = npm.surfenergy, fm.flow_param
+
+    def _se(state, ii, *a, **k):
+        r = se(state, ii, *a, **k)
+        sub[0] = ii
+        if ii >= 1:
+            S[("folha", ii)] = r.lhtf * r.rpp * (r.mixrf - r.mixraf) / r.lh * state.deltat_fasst - state.evap_lamina * state.deltat_fasst * 1e3
+        return r
+
+    def _fp(state, isn, qtop, qtopv, *a, **k):
+        r = fp(state, isn, qtop, qtopv, *a, **k)
+        if isn == 1 and sub[0] >= 1:
+            S[("borda", sub[0])] = (qtop + qtopv + float(r[0])) * state.deltat_fasst * 1e3
+        return r
+
+    def coluna():
+        return sum(float((st.soil_moist[i] + st.ice[i] * 0.917) * st.delzs[i]) for i in range(1, st.nnodes + 1)) * 1e3
+
+    npm.surfenergy, fm.flow_param = _se, _fp
+    folha = borda = 0.0
+    try:
+        for k in range(41):
+            S.clear()
+            sub[0] = 0
+            m.step(None if k == 0 else registro(met[k]))
+            if k == 2:
+                antes = coluna()
+            elif k > 2:
+                folha += sum(v for (c, _), v in S.items() if c == "folha")
+                borda += sum(v for (c, _), v in S.items() if c == "borda")
+    finally:
+        npm.surfenergy, fm.flow_param = se, fp
+    raizes = antes + borda - coluna()
+    return folha > 0.1 and abs(raizes - folha) <= 0.05 * folha, (
+        f"rasteira, 3 a 40 h: a folha transpira {folha:.3f} mm; as raízes tiram {raizes:.3f} mm da coluna (limite 5 %)")
+
+
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
           ("6 capacidade da folhagem", teste_capacidade_folhagem, False),
@@ -1051,7 +1094,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("35 troca sem vento", teste_troca_sem_vento, True),
           ("36 balanço da lâmina", teste_balanco_da_lamina, True),
           ("37 lâmina seca com energia", teste_lamina_seca, True),
-          ("38 chuva com o solo cheio", teste_chuva_com_solo_cheio, True)]
+          ("38 chuva com o solo cheio", teste_chuva_com_solo_cheio, True),
+          ("39 raízes", teste_raizes_tiram_a_transpiracao, False)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

@@ -44,7 +44,7 @@ Com o sinal antigo do calor latente (no código do PR #15), o teste falha: 23/09
 
 ## `testar_solucoes_conhecidas.py`: soluções conhecidas
 
-Trinta e oito casos, cada um com alguns segundos a meio minuto. A docstring do script descreve cada caso e seu limite:
+Trinta e nove casos, cada um com alguns segundos a meio minuto. A docstring do script descreve cada caso e seu limite:
 1. degrau de fluxo num meio semi-infinito (erfc);
 2. estado estacionário linear;
 3. avanço da frente de congelamento (Stefan);
@@ -79,7 +79,8 @@ Trinta e oito casos, cada um com alguns segundos a meio minuto. A docstring do s
 35. 2 W/m²K de troca sem vento na folha e no solo sob ela (TR-04-25, eqs. 7 e 32);
 36. água da lâmina na folha da rasteira: chuva = solo + evaporação + lâmina (TR-04-25, eqs. 25 e 38);
 37. a parte molhada da folha evapora sem estômato, e o latente da folha cobre a água que sai;
-38. com o nó de cima cheio, a chuva entra no solo, fica na poça ou escorre: nada some.
+38. com o nó de cima cheio, a chuva entra no solo, fica na poça ou escorre: nada some;
+39. as raízes tiram da coluna a água que a folha transpira.
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
 fluxo do fundo, para isolar a condução. Os casos 6, 13, 15 a 18, 20 e 23 são FALHAS
