@@ -281,88 +281,7 @@ def _round10(x: float) -> float:
     return _anint(x, 10)
 
 
-def _trunc10(x: float) -> float:
-    """Fortran ``aint(x*1d10)*1d-10`` -- used only on ``evapcm`` (line 282)."""
-    return _aint(x, 10)
 
-
-@dataclass
-class LowVegMetResult:
-    """Expected return shape of the injected ``lowveg_met`` callable.
-
-    Mirrors ``module_lowveg.F90``'s ``lowveg_met`` ``intent(out)`` list
-    (``rhoaf, cf, pheatf, rpp, mixra, mixrf, dqdtf``) plus the updated
-    ``wetbulba`` (``intent(inout)`` in the Fortran). The callable may also
-    mutate the ``dmet`` array it is handed. This class is provided only so
-    a caller (or a test stub) has a name to build; :func:`surfenergy` does
-    not import ``module_lowveg``.
-    """
-
-    rhoaf: float
-    cf: float
-    pheatf: float
-    rpp: float
-    mixra: float
-    mixrf: float
-    dqdtf: float
-    wetbulba: float
-
-
-@dataclass
-class SurfaceEnergy:
-    """Return value of :func:`surfenergy`.
-
-    The 25 Fortran ``intent(out)`` arguments, plus ``pdens`` (declared
-    ``intent(inout)`` but unconditionally zeroed at surfenergy.F90:84 and
-    only written afterward, so effectively an output), plus a small tier of
-    transcription-time diagnostic intermediates.
-
-    Remember (module docstring, "Not pure"): :func:`surfenergy` ALSO writes
-    ``state.ftemp / ptemp / uaf / chnf / meltfl / error_code / error_type``
-    -- those are not fields here.
-    """
-
-    # -- Fortran intent(out), subroutine-argument order --------------------
-    evapcm: float     # surface evaporation/sublimation rate [m/s] -- AINT-truncated at 1e10
-    rhsurf: float     # surface relative humidity [0..1]
-    pheatf: float     # foliage precipitation heat coefficient [W/m^2/K] (from lowveg_met)
-    pheatg: float     # ground precipitation heat coefficient [W/m^2/K]
-    mixrf: float      # foliage mixing ratio (from lowveg_met)
-    mixraf: float     # blended air/foliage/ground reference mixing ratio
-    mixrgrs: float    # ground saturation mixing ratio (sp_humid call 1)
-    mixra: float      # air mixing ratio (sp_humid call 2, or lowveg_met)
-    lhtf: float       # foliage latent heat transfer coefficient [W/m^2]
-    lheatg: float     # ground latent heat transfer coefficient [W/m^2] -- rounded at 1e10
-    sheatf: float     # foliage sensible heat transfer coefficient [W/m^2/K]
-    sheatg: float     # ground sensible heat transfer coefficient [W/m^2/K]
-    dqdtf: float      # d(specific humidity)/dT, foliage (from lowveg_met; 0 on bare path)
-    dqdtg: float      # d(specific humidity)/dT, ground (sp_humid call 1)
-    sfac: float       # shortwave-penetration fraction [unitless] -- can be < 0, see doc point 4
-    d1: float         # latent-term denominator 1 - sigfl*(0.6*(1-rpp) + 0.1*(1-rhsurf))
-    rpp: float        # foliage precip fraction (from lowveg_met; 0 on bare path)
-    cc1: float        # canopy longwave-exchange coefficient [W/m^2/K^4]
-    isurfg: float     # ground surface energy sum (7 sflux terms) [W/m^2] -- rounded at 1e20
-    isurff: float     # foliage surface energy sum (7 sflux terms) [W/m^2] -- rounded at 1e18; 0 unless icase in {2,3}
-    disurfg: float    # d(isurfg)/dT1  (sflux dnet1, ground call)
-    disurff: float    # d(isurff)/dT1  (sflux dnet1, foliage call); 0 unless icase in {2,3}
-    disurffg: float   # d(isurff)/dT2  (sflux dnet2, foliage call); 0 unless icase in {2,3}
-    disurfgf: float   # d(isurfg)/dT2  (sflux dnet2, ground call)
-    lh: float         # latent heat of evaporation or sublimation [J/kg]
-
-    # -- intent(inout), effectively an output ------------------------------
-    pdens: float      # precipitation (new-snow) density [kg/m^3]; 0 unless snow
-
-    # -- transcription-time diagnostic additions (genuine Fortran locals
-    # feeding the outputs, but never routed out by the Fortran) -----------
-    ldragcoeff: float  # latent-flux drag coefficient (feeds lheatg, evapcm)
-    sdragcoeff: float  # sensible-flux drag coefficient (feeds sheatg)
-    rhoag: float       # ground moist-air density [kg/m^3] = rhov + rhoda (sp_humid call 1)
-    rhoaf: float       # foliage air density [kg/m^3] (from lowveg_met; 0 on bare path)
-    wetbulba: float    # air wet-bulb temperature [K]; becomes state.ptemp. From sp_humid on
-                       # the bare path, from lowveg_met on the vegetated path (doc point 7)
-
-
-# ===========================================================================
 def newdrag(state: FasstState, vflag: int, taf: float, stempt: float, dps: float) -> float:
     """Iterative neutral-to-stable drag coefficient.
 
@@ -730,9 +649,8 @@ def surfenergy(
     # -- latent heat loss/gain, surface evaporation/sublimation -----------
     lheatg = ldragcoeff * lh * state.uaf * rhoag
     lheatg = _round10(lheatg)
-    # d1i == 0 (WATER_VAPOR) deterministically here -- doc point 9
-    evapcm = lheatg * (mixraf - rhsurf * mixrgrs) / (dense(stempt, 0.0, Phase.WATER_VAPOR) * lh)  # m/s
-    evapcm = _trunc10(evapcm)
+    # E3: em m/s de água líquida, negativo quando evapora (o Fortran dividia pela densidade do vapor).
+    evapcm = _round20(lheatg * (mixraf - rhsurf * mixrgrs) / (dense(TREF, 0.0, Phase.WATER) * lh))
 
     lhtf = state.lail * cf * lh * state.uaf * rhoaf  # W/m^2
     lhtf = _round20(lhtf)

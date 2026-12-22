@@ -1603,8 +1603,9 @@ def new_profile(
 
         # A infiltração e a poça são por subpasso, no laço (`_infiltrar`). O Fortran fazia a conta uma vez por
         # registro: com o nó de cima cheio no começo da hora, a chuva da hora inteira sumia.
-        if precip > EPS and qtopv > EPS or state.hpond > EPS:
-            qtopv = 0.0
+        # E1: evaporar tira do solo (ou da poça) a água do próprio latente, que já é limitado pela umidade em
+        # rhsurf. O Fortran a limitava pela condutividade do vapor (~1e-15 m/s) e com o sinal trocado.
+        qtopv = 0.0 if state.hpond > EPS else evaprate
         qtopi = precip + simeltsm * f2
     else:
         qtopi = state.hpond * f2 + simeltsm * f2
@@ -1698,6 +1699,9 @@ def new_profile(
             chega = dmet[6] if _aint(state.met[iw, MetCol.PT]) == 2 else goteja
             novo = _infiltrar(state, save, chega + simeltsm * f2, plimit)
             save.qtop = novo
+            tem_poca = state.hpond > EPS
+            if tem_poca:
+                qtopv = 0.0
             if novo != qtop:
                 qtop = novo
                 qbot, save.klhtop, kvhtop, kvttop = flow_param_fn(
@@ -1844,6 +1848,8 @@ def new_profile(
             isg, isf = fe.isurfg, fe.isurff
             disg, disf, disfg, disgf = fe.disurfg, fe.disurff, fe.disurffg, fe.disurfgf
             lh1 = fe.lh  # discarded -- see module docstring, point 11
+            if conta_topo and not tem_poca:
+                qtopv = evaprate
 
             # -- hydraulic parameters -----------------------------------------
             isn = 1
@@ -2050,6 +2056,9 @@ def new_profile(
             disg, disf, disfg, disgf = fe.disurfg, fe.disurff, fe.disurffg, fe.disurfgf
             state.lhes[iw] = fe.lh  # ONLY this call retains lh -- point 11
 
+            if conta_topo and not tem_poca:
+                qtopv = evaprate
+
             if state.node_type[nnodes] == "WA":
                 state.hpond = 0.0
                 overland = 0.0
@@ -2087,6 +2096,10 @@ def new_profile(
         y1[2] = isf
         y1[3] = state.sigfl
         y1[4] = mixrg
+
+        # ponytail: se a poça seca no meio do subpasso, o que faltar evaporar não sai do solo (< 0,01 mm).
+        if conta_topo and tem_poca:
+            state.hpond = max(0.0, _round20(state.hpond + evaprate * state.deltat_fasst))
 
         # A lâmina avança a cada subpasso; o Fortran só a guardava no fim do registro, e os subpassos
         # intermediários se perdiam.

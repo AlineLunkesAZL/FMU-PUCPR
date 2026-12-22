@@ -1022,7 +1022,7 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("7 volume do nó de superfície", teste_volume_no_superficie, True),
           ("8b volumes do fundo", teste_volumes_do_fundo, True),
           ("8 subpasso estável", teste_subpasso_estavel, True),
-          ("9 evaporação remove água", teste_evaporacao_remove_agua, False),
+          ("9 evaporação remove água", teste_evaporacao_remove_agua, True),
           ("10 interceptação", teste_interceptacao, True),
           ("11 G das folhas esféricas", teste_g_esferica, True),
           ("12 conservação da radiação no dossel", teste_conservacao_radiacao_dossel, True),
