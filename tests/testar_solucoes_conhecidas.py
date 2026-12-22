@@ -45,10 +45,8 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    corresponder ao latente que o solo perde, LEg/(ρ_água·L). FALHA ESPERADA: qtopv é limitado
    por qv_max (new_profile.py:1501-1526), que só usa a condutividade do vapor (kvhtop ~ 1e-15
    m/s), e fica em ~1e-15 m/s: o solo perde a energia sem perder a água (Etapa 5 do pente fino).
-10. Interceptação da chuva pela rasteira. module_lowveg.py:348 soma à lâmina (m) a taxa de chuva
-   (m/s), sem multiplicar pelo subpasso. FALHA ESPERADA: a lâmina fica centenas de vezes menor
-   que a fração interceptada da chuva do subpasso; abaixo de 1e-6 m, module_lowveg.py:407 a zera
-   (Etapa 5).
+10. Interceptação da chuva pela rasteira. O Fortran somava à lâmina (m) a taxa de chuva (m/s) e zerava
+   o que ficasse abaixo de 1e-6 m. Corrigido (TR-04-25, eqs. 25 a 27): passa. Ver também 36 e 37.
 
 11. Projeção das folhas esféricas. Com a distribuição esférica de ângulos foliares, a projeção
    média vale G(θ) = 0,5 em qualquer direção (Ross, 1981). Dava 0,20, porque
@@ -1019,8 +1017,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("33 estômatos sem déficit de vapor", teste_estomatos_sem_deficit, True),
           ("34 vento mínimo na folhagem", teste_vento_minimo_folhagem, True),
           ("35 troca sem vento", teste_troca_sem_vento, True),
-          ("36 balanço da lâmina", teste_balanco_da_lamina, False),
-          ("37 lâmina seca com energia", teste_lamina_seca, False)]
+          ("36 balanço da lâmina", teste_balanco_da_lamina, True),
+          ("37 lâmina seca com energia", teste_lamina_seca, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

@@ -57,11 +57,9 @@ uma array compartilhada com o resto do projeto.
 compartilhado) arredonda para o inteiro mais próximo, metade para longe
 de zero (via `math.copysign`), reproduzindo `ANINT` do Fortran inclusive
 para valores negativos. `_fdiv` (mesma função de `sp_humid.py`/`snow.py`)
-protege duas divisões cujo denominador pode chegar a 0.0: `f2 =
-(f2a-min_wat)/(max_wat-min_wat)` (se `max_wat==min_wat`) e `ff =
-(stls/max_wets)`/`(stll/max_wetl)` dentro do expoente 2/3 (se
-`max_wets`/`max_wetl` ficarem em 0.0 por `pdens1<=eps` nunca ter
-disparado a atribuição real) — ver função para o comentário pontual.
+protege as divisões cujo denominador pode chegar a 0.0, como `f2 =
+(f2a-min_wat)/(max_wat-min_wat)` (se `max_wat==min_wat`) — ver função para
+o comentário pontual.
 
 Estado persistente entre chamadas (equivalente ao ``save`` do Fortran):
 ``stlli``, ``stlsi``, ``interco``, ``interc1o`` são campos de
@@ -209,16 +207,9 @@ def lowveg_met(
     c2 = 0.0
     pdens = 0.0
     pdens1 = 0.0
-    qaf = 0.0
     rhoaf = 0.0
-    rpf = 0.0
-    rptr = 0.0
     ra = 0.0
-    ep = 0.0
-    ef = 0.0
-    etr = 0.0
     ff = 0.0
-    d1 = 0.0
     rpp = 0.0
     t1 = 0.0
     cf = 0.0
@@ -232,7 +223,6 @@ def lowveg_met(
     f2a = 0.0
     f2 = 0.0
     max_wet = 0.0
-    max_wetl = 0.0
     max_wets = 0.0
     interc = 0.0
     interc1 = 0.0
@@ -331,29 +321,35 @@ def lowveg_met(
     else:
         state.rsl = 0.0
 
-    if (ra + state.rsl) > EPS:
-        rpp = ra / (ra + state.rsl)
-    rpp = min(max(0.0, _anint(rpp, 20)), 1.0)
+    # Deardorff (1978): a parte molhada da folha, (lâmina/capacidade)^(2/3), evapora sem estômato no caminho.
+    # A eq. 17 do TR-04-25 dá rpp só da parte seca, e a lâmina perdia água sem a folha pagar a energia.
+    # `troca` é o latente da folha em m/s de água por unidade de (q_sat − q_af).
+    r0 = _fdiv(ra, ra + state.rsl)
+    cap = capacidade_lamina(state)
+    molhada = min(1.0, (state.stll / cap) ** (2.0 / 3.0)) if cap > EPS and state.stll > EPS else 0.0
+    troca = state.lail * cf * state.uaf * rhoaf / dense(wetbulba, 0.0, Phase.WATER)
+    fixo = (1.0 - 0.7 * state.sigfl) * mixra + 0.1 * state.sigfl * wetness * mixrgr
+    base = 1.0 - state.sigfl * (0.6 + 0.1 * (1.0 - wetness))
+    peso = 0.6 * state.sigfl
 
-    d1 = 1.0 - state.sigfl * (0.6 * (1.0 - rpp) + 0.1 * (1.0 - wetness))
-    qaf = (
-        (1.0 - 0.7 * state.sigfl) * mixra
-        + 0.6 * state.sigfl * rpp * mixrf
-        + 0.1 * state.sigfl * wetness * mixrgr
-    ) / d1
-
-    # F3: no orvalho (q_af > q_sat da folha) não há estômato no caminho: rpp = 1. O sinal de
-    # q_af − q_sat não depende de rpp, então basta recalcular d1 e q_af.
-    if qaf > mixrf:
+    # q_af = (fixo + peso·rpp·q_sat)/(base + peso·rpp); q_sat − q_af = seco/(base + peso·rpp), e o sinal
+    # não depende de rpp.
+    seco = mixrf * base - fixo
+    if seco < 0.0:
+        # F3: no orvalho não há estômato no caminho: rpp = 1, e a água fica na lâmina.
         rpp = 1.0
-        d1 = 1.0 - state.sigfl * 0.1 * (1.0 - wetness)
-        qaf = (
-            (1.0 - 0.7 * state.sigfl) * mixra
-            + 0.6 * state.sigfl * mixrf
-            + 0.1 * state.sigfl * wetness * mixrgr
-        ) / d1
-
-    ep = state.lail * cf * (rhoaf / dense(wetbulba, 0.0, Phase.WATER)) * state.uaf * (qaf - rpp * mixrf)
+        state.evap_lamina = troca * seco / (base + peso)
+    else:
+        rpp = r0 + molhada * (1.0 - r0)
+        evap = troca * molhada * seco / (base + peso * rpp)
+        resta = state.stll / state.deltat_fasst
+        if evap > resta:
+            # A lâmina acaba dentro do subpasso: a parte molhada que evapora exatamente o que resta.
+            molhada = resta * (base + peso * r0) / (troca * seco - resta * peso * (1.0 - r0))
+            rpp = r0 + molhada * (1.0 - r0)
+            evap = resta
+        state.evap_lamina = evap
+    rpp = min(max(0.0, _anint(rpp, 20)), 1.0)
 
     pdens = dense(wetbulba, 0.0, Phase.WATER)
     spheat = spheats(wetbulba, Phase.WATER)
@@ -365,7 +361,6 @@ def lowveg_met(
     # capacidade de armazenamento por LAI (ddmax) e índice de área de caule
     # (sai) — não é um fator fixo, vem da tabela por tipo de vegetação.
     max_wet = state.veg_prp[state.vegl_type, 7] * (state.lail + state.veg_prp[state.vegl_type, 8])
-    max_wetl = _anint(max_wet * 1e-3, 20)
 
     if pdens1 > EPS:
         max_wets = (max_wet * 1e-3) * dense(state.ftemp, 0.0, Phase.WATER) / pdens1
@@ -429,39 +424,10 @@ def lowveg_met(
 
     state.stll += meltlv
 
-    if rpp * mixrf >= qaf or state.trmlm <= EPS:
-        if f2 > min_wat and ep <= EPS:
-            ep = 0.0
+    # F5: o Fortran zerava a evaporação sempre que a folha evaporava, e somava à lâmina com o sinal trocado.
+    # O orvalho acima da capacidade goteja no subpasso seguinte (`interceptar`).
+    state.stll = max(0.0, state.stll - state.evap_lamina * state.deltat_fasst)
 
-    if (state.rsl + ra) > EPS:
-        if state.stls > EPS:
-            # _fdiv: max_wets pode ficar em 0.0 (nunca atribuído de fato,
-            # se pdens1<=eps) enquanto stls>eps -- ver docstring do módulo.
-            ff = _fdiv(state.stls, max_wets) ** (2.0 / 3.0)
-        elif state.stll > EPS:
-            ff = _fdiv(state.stll, max_wetl) ** (2.0 / 3.0)
-
-        rpf = 1.0 - (state.rsl / (state.rsl + ra)) * (1.0 - ff)
-        rptr = (ra / (state.rsl + ra)) * (1.0 - ff)
-
-    rptr = min(max(0.0, _anint(rptr, 20)), 1.0)
-    rpf = min(rpf, 1.0)
-    rpf = _anint(rpf, 20)
-
-    ef = rpf * ep
-    etr = min(state.trmlm, rptr * ep)
-
-    if state.stls > EPS:
-        state.stls -= (ef - etr) * state.deltat_fasst
-        if state.stls < 1e-4:
-            state.stls = 0.0
-        if state.stls > max_wets:
-            drip1 += state.stls - max_wets
-            state.stls = max_wets
-    elif state.stll > EPS:
-        state.stll -= (ef - etr) * state.deltat_fasst
-
-    state.stll = max(0.0, _anint(state.stll, 20))
     drip1 = max(0.0, _anint(drip1, 20))
     state.stls = max(0.0, _anint(state.stls, 20))
 
