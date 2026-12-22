@@ -41,10 +41,9 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    0,45·Δz²·ρc/k, e o subpasso deve ficar abaixo do menor deles. Passa desde a
    correção D1 (o piso de 300 s saiu).
 
-9. Evaporação do solo sob a rasteira. A água que sai pelo topo do solo (qtopv) tem de
-   corresponder ao latente que o solo perde, LEg/(ρ_água·L). FALHA ESPERADA: qtopv é limitado
-   por qv_max (new_profile.py:1501-1526), que só usa a condutividade do vapor (kvhtop ~ 1e-15
-   m/s), e fica em ~1e-15 m/s: o solo perde a energia sem perder a água (Etapa 5 do pente fino).
+9. Evaporação do solo (caso A). A água que passa pelo topo (qtopv) tem de ser a do latente do solo,
+   LEg/(ρ_água·L), com o mesmo sinal, e tem de sair da coluna. O Fortran a limitava a ~1e-15 m/s
+   (qv_max, só com a condutividade do vapor) e trocava o sinal: evaporar punha água no solo.
 10. Interceptação da chuva pela rasteira. O Fortran somava à lâmina (m) a taxa de chuva (m/s) e zerava
    o que ficasse abaixo de 1e-6 m. Corrigido (TR-04-25, eqs. 25 a 27): passa. Ver também 36 e 37.
 
@@ -512,24 +511,57 @@ def _rasteira_sondada(horas, sonda_se=None, sonda_fp=None, sonda_lv=None):
         npm.surfenergy, fm.flow_param, fm.lowveg_met = guardado
 
 
+def _solo_nu_grayling(ini, fim, sem_evaporar=False):
+    """Caso A de 0 a `fim` h. Da hora `ini` em diante soma, em mm: o latente do solo como água (evaporar < 0), a água de
+    qtopv e a de qtop. `sem_evaporar` zera qtopv. Devolve (somas, água da coluna no fim, modelo)."""
+    met = ler_met(MET)
+    m = FasstStep(parametros("A"), registro(met[0]))
+    som, sub = {}, [0, 0.0]
+    se, fp = npm.surfenergy, fm.flow_param
+
+    def _se(st, ii, *a, **k):
+        r = se(st, ii, *a, **k)
+        sub[:] = ii, r.lheatg * (r.mixraf - r.rhsurf * r.mixrgrs) / r.lh * st.deltat_fasst          # kg/m² = mm
+        return r
+
+    def _fp(st, isn, qtop, qtopv, *a, **k):
+        if sem_evaporar:
+            qtopv = 0.0
+        if isn == 1 and sub[0] >= 1 and k0[0] >= ini:
+            som.setdefault((st.iw, sub[0]), (sub[1], qtopv * st.deltat_fasst * 1e3, qtop * st.deltat_fasst * 1e3))
+        return fp(st, isn, qtop, qtopv, *a, **k)
+
+    k0 = [0]
+    npm.surfenergy, fm.flow_param = _se, _fp
+    try:
+        for k in range(fim):
+            k0[0] = k
+            m.step(None if k == 0 else registro(met[k]))
+    finally:
+        npm.surfenergy, fm.flow_param = se, fp
+    st = m.state
+    agua = sum(float((st.soil_moist[i] + st.ice[i] * 0.917) * st.delzs[i]) for i in range(1, st.nnodes + 1)) * 1e3
+    return [sum(v[c] for v in som.values()) for c in range(3)], agua, m
+
+
 def teste_evaporacao_remove_agua():
-    le, qv = {}, {}
+    (le, qv, _), com, _ = _solo_nu_grayling(0, 24)
+    sem = _solo_nu_grayling(0, 24, sem_evaporar=True)[1]
+    ok = le < -0.1 and abs(qv - le) <= 0.02 * abs(le) and abs((com - sem) - le) <= 0.1 * abs(le)
+    return ok, (f"solo nu, 24 h: o latente equivale a {le:+.3f} mm; pelo topo passam {qv:+.3f} mm (qtopv, positivo entra); "
+                f"a coluna muda {com - sem:+.3f} mm por causa disso")
 
-    def se(st, ii, fe):
-        le[(st.iw, ii)] = (fe.lheatg * (fe.mixraf - fe.rhsurf * fe.mixrgrs) / fe.lh, st.deltat_fasst)  # kg/m²s
-        return fe
 
-    def fp(st, isn, qtopv, out):
-        if isn != st.nnodes:                 # chamadas dos subpassos (a de isn = nnodes prepara qv_max)
-            qv[max(le)] = qtopv
-        return out
-
-    _rasteira_sondada(14, sonda_se=se, sonda_fp=fp)
-    energia = abs(sum(e * dt for e, dt in le.values()))                      # kg/m² = mm de água
-    agua = abs(sum(q * le[k][1] for k, q in qv.items())) * 1e3                # mm
-    ok = agua >= 0.5 * energia
-    return ok, (f"0 h a 14 h: o latente do solo equivale a {energia:.3f} mm de água; saem pelo topo "
-                f"{agua:.2e} mm (qtopv)")
+def teste_chuva_com_solo_cheio():
+    """Chuva de 11,15 mm na hora 51 do Grayling, com o nó de cima cheio no começo da hora: toda ela tem de entrar no solo, ficar na
+    poça ou escorrer."""
+    (_, _, entra), _, m = _solo_nu_grayling(48, 56)
+    met = ler_met(MET)
+    chuva = sum(met[k]["prec"] for k in range(48, 56))
+    poca, escorre = m.state.hpond * 1e3, getattr(m.fm.profile, "escoamento", 0.0) * 1e3
+    falta = chuva - entra - poca - escorre
+    return abs(falta) <= 0.01 * chuva, (f"48 a 56 h: chuva {chuva:.2f} = solo {entra:.2f} + poça {poca:.2f} + escoamento "
+                                        f"{escorre:.2f} mm; falta {falta:+.3f} mm (limite 1 %)")
 
 
 def teste_interceptacao():
@@ -1018,7 +1050,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("34 vento mínimo na folhagem", teste_vento_minimo_folhagem, True),
           ("35 troca sem vento", teste_troca_sem_vento, True),
           ("36 balanço da lâmina", teste_balanco_da_lamina, True),
-          ("37 lâmina seca com energia", teste_lamina_seca, True)]
+          ("37 lâmina seca com energia", teste_lamina_seca, True),
+          ("38 chuva com o solo cheio", teste_chuva_com_solo_cheio, False)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
