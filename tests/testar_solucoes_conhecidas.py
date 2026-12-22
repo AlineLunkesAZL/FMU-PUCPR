@@ -120,6 +120,7 @@ import fasst.new_profile as npm  # noqa: E402
 import fasst.soil_tmp as stm  # noqa: E402
 from fasst.constants import LHFUS, TREF  # noqa: E402
 from fasst.functions import Phase, thconds  # noqa: E402
+from fasst.indices import MetCol  # noqa: E402
 from fasst.fasst_step import FasstStep, LowVegetation  # noqa: E402
 
 SIGMA = 5.67e-8
@@ -538,9 +539,9 @@ def teste_interceptacao():
 
     def lv(st, dmet):
         vt = st.vegl_type
-        frac = 1.0 - math.exp(-min(50.0, 0.5 * (st.lail + st.veg_prp[vt, 8])))
+        frac = st.sigfl * (1.0 - math.exp(-min(50.0, 0.5 * (st.lail + st.veg_prp[vt, 8]))))   # TR-04-25, eq. 26
         cap = float(st.veg_prp[vt, 7] * (st.lail + st.veg_prp[vt, 8])) * 1e-3          # max_wetl, m
-        p = float(dmet[5]) * st.deltat_fasst                                             # chuva do subpasso, m
+        p = float(st.met[st.iw, MetCol.PREC]) * 1e-3 / (st.timstep * 3600.0) * st.deltat_fasst   # chuva bruta, m
         obs["stll"] = max(obs["stll"], float(st.stll))
         obs["esperado"] = max(obs["esperado"], min(cap, frac * p))
         obs["chuva"] = max(obs["chuva"], p)
@@ -549,6 +550,79 @@ def teste_interceptacao():
     ok = obs["stll"] >= 0.5 * obs["esperado"]
     return ok, (f"0 h a 48 h: maior lâmina interceptada {obs['stll'] * 1e3:.4f} mm; com a chuva do subpasso "
                 f"(até {obs['chuva'] * 1e3:.3f} mm) o esperado seria {obs['esperado'] * 1e3:.4f} mm")
+
+
+def _lamina_na_folha(lamina, horas):
+    """Caso B com `lamina` (m) posta na folha antes da hora 1. Devolve, da hora 1 em diante e em mm: chuva bruta,
+    água que entra no solo pela infiltração (qtop), água que a lâmina evapora, e as lâminas inicial e final."""
+    met = ler_met(MET)
+    m = FasstStep(parametros("B"), registro(met[0]))
+    m.step(None)
+    st = m.state
+    st.storll = lamina
+    q, ev, sub = {}, {}, [0]
+    se, fp = npm.surfenergy, fm.flow_param
+
+    def _se(s, ii, *a, **k):
+        r = se(s, ii, *a, **k)
+        sub[0] = ii
+        ev[(s.iw, ii)] = getattr(s, "evap_lamina", 0.0) * s.deltat_fasst
+        return r
+
+    def _fp(s, isn, qtop, *a, **k):
+        if isn == 1 and sub[0] >= 1:
+            q[(s.iw, sub[0])] = qtop * s.deltat_fasst
+        return fp(s, isn, qtop, *a, **k)
+
+    npm.surfenergy, fm.flow_param = _se, _fp
+    try:
+        for k in range(1, horas + 1):
+            m.step(registro(met[k]))
+    finally:
+        npm.surfenergy, fm.flow_param = se, fp
+    chuva = sum(met[k]["prec"] for k in range(1, horas + 1))
+    return chuva, sum(q.values()) * 1e3, sum(v for (_, ii), v in ev.items() if ii >= 1) * 1e3, lamina * 1e3, st.storll * 1e3
+
+
+def teste_balanco_da_lamina():
+    """TR-04-25, eqs. 25 e 38: chuva + lâmina inicial = água no solo + evaporação da lâmina + lâmina final. A lâmina
+    começa em 5 mm, acima da capacidade: o excesso goteja e tem de chegar inteiro ao solo."""
+    chuva, solo, evap, ini, fim = _lamina_na_folha(5e-3, 48)
+    erro = chuva + ini - solo - evap - fim
+    return abs(erro) <= 0.02 * (chuva + ini), (f"chuva {chuva:.2f} + lâmina inicial {ini:.2f} = solo {solo:.2f} + evaporação "
+                                               f"{evap:.2f} + lâmina final {fim:.2f} mm; sobra {erro:+.3f} mm (limite 2 %)")
+
+
+def teste_lamina_seca():
+    """TR-04-25, eq. 26: a parte molhada da folha evapora sem estômato, e com a energia da água que sai. Meia
+    capacidade de lâmina, numa hora com sol: a lâmina diminui e o latente da folha cobre o que ela perde."""
+    met = ler_met(MET)
+    ks = max(range(8, 100), key=lambda k: met[k]["tsol"] if met[k]["prec"] == 0 else -1)   # hora de mais sol, sem chuva
+    m = FasstStep(parametros("B"), registro(met[0]))
+    for k in range(ks):
+        m.step(None if k == 0 else registro(met[k]))
+    st = m.state
+    vt = st.vegl_type
+    s0 = 0.5e-3 * float(st.veg_prp[vt, 7] * (st.lail + st.veg_prp[vt, 8]))
+    st.storll = s0
+    le = {}
+    se = npm.surfenergy
+
+    def _se(s, ii, *a, **k):
+        r = se(s, ii, *a, **k)
+        le[ii] = -r.lhtf * r.rpp * (r.mixraf - r.mixrf) / r.lh * s.deltat_fasst      # kg/m² = mm que a folha evapora
+        return r
+
+    npm.surfenergy = _se
+    try:
+        m.step(registro(met[ks]))
+    finally:
+        npm.surfenergy = se
+    perda = (s0 - st.storll) * 1e3
+    energia = sum(v for ii, v in le.items() if ii >= 1)
+    ok = 0.1 * s0 * 1e3 <= perda <= 1.01 * energia
+    return ok, (f"hora {ks} (sol {met[ks]['tsol']:.0f} W/m²): lâmina de {s0 * 1e3:.3f} mm perde {perda:.3f} mm; o latente da folha "
+                f"equivale a {energia:.3f} mm")
 
 
 def _alta_sondada(horas):
@@ -944,7 +1018,9 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("32 Cf da folha", teste_cf_da_folha, True),
           ("33 estômatos sem déficit de vapor", teste_estomatos_sem_deficit, True),
           ("34 vento mínimo na folhagem", teste_vento_minimo_folhagem, True),
-          ("35 troca sem vento", teste_troca_sem_vento, True)]
+          ("35 troca sem vento", teste_troca_sem_vento, True),
+          ("36 balanço da lâmina", teste_balanco_da_lamina, False),
+          ("37 lâmina seca com energia", teste_lamina_seca, False)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
