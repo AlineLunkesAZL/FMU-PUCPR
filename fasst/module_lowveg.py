@@ -309,8 +309,8 @@ def lowveg_met(
     # ponytail: o piso 1e-6 é só para a resistência ficar finita.
     f2 = 1.0 / max(f2, 1e-6)
 
-    ff = 1.0
-    state.trmlm = 1.5e-7 * ff * state.trmlm
+    # TR-04-25, eq. 28 (o nó congelado já entra com frl = 0).
+    state.trmlm = 1.5e-7 * state.sigfl * state.trmlm
 
     # Sem o fator de déficit de vapor (f3): gD = 0 em toda vegetação baixa (TR-04-25, Tabela 2). O Fortran usava
     # 0,03 hPa⁻¹, o valor da vegetação alta.
@@ -339,7 +339,13 @@ def lowveg_met(
         # F3: no orvalho não há estômato no caminho: rpp = 1, e a água fica na lâmina.
         rpp = 1.0
         state.evap_lamina = troca * seco / (base + peso)
+        state.etrl = 0.0
     else:
+        # A folha não transpira mais do que as raízes sustentam (TR-04-25, eq. 28): os estômatos fecham até lá, e a
+        # folha perde a energia só da água que o solo cede.
+        teto = state.trmlm
+        if troca * seco > teto * (base + peso):
+            r0 = min(r0, teto * base / (troca * seco - teto * peso))
         rpp = r0 + molhada * (1.0 - r0)
         evap = troca * molhada * seco / (base + peso * rpp)
         resta = state.stll / state.deltat_fasst
@@ -349,6 +355,7 @@ def lowveg_met(
             rpp = r0 + molhada * (1.0 - r0)
             evap = resta
         state.evap_lamina = evap
+        state.etrl = troca * (rpp - molhada) * seco / (base + peso * rpp)
     rpp = min(max(0.0, _anint(rpp, 20)), 1.0)
 
     pdens = dense(wetbulba, 0.0, Phase.WATER)

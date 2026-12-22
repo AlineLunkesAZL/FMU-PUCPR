@@ -181,8 +181,10 @@ class FasstState:
     ftemp: float = 0.0
     z0l: float = 0.0
     chnf: float = 0.0
-    trmlm: float = 0.0
+    trmlm: float = 0.0  # transpiração máxima que as raízes sustentam (m/s de água, TR-04-25, eq. 28)
     trmhm: float = 0.0
+    etrl: float = 0.0   # transpiração real (m/s de água por área de solo): rasteira
+    etrh: float = 0.0   # idem, vegetação alta
     rsl: float = 0.0
     storll: float = 0.0
     storls: float = 0.0

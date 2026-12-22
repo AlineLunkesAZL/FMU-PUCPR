@@ -645,6 +645,7 @@ def surfenergy(
         taf = dmet[D.TAIR_K]
         state.uaf = dmet[D.WIND]
         state.chnf = 0.0
+        state.etrl = 0.0
         d1 = 1.0
         mixraf = mixra
     else:

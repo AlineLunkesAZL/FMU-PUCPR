@@ -174,29 +174,19 @@ def soil_moisture(state: FasstState, sm_old, wvco, iceo, sourceo, sinkro, vino, 
     # ---------------- determine sources and sinks (linhas 99-132) ----------------
     for i in range(1, nnodes + 1):
         if state.ntype[i] != 27:
-            if state.veg_flagl == 0 or abs(state.sigfl) <= EPS:  # low vegetation
-                rsinkl = 0.0  # root uptake (unitless)
+            # TR-04-25, eq. 45: a transpiração real repartida entre os nós, cada um com a sua parte de Etr,max. O
+            # Fortran tirava Etr,max inteiro, dia e noite, e o limite de continuidade abaixo barrava quase tudo.
+            rsinkl = 0.0  # m/s
+            if state.veg_flagl == 0 or abs(state.sigfl) <= EPS:
                 state.frl[i] = 0.0
-            else:
-                if state.trmlm > EPS:
-                    ff = 1.0
-                    if state.stt[i] <= TREF:
-                        ff = 0.0
-                    rsinkl = 1.5e-7 * state.sigfl * ff * state.frl[i]  # m/s
-                else:
-                    rsinkl = 0.0
+            elif state.trmlm > 0.0:
+                rsinkl = state.etrl * 1.5e-7 * state.sigfl * state.frl[i] / state.trmlm
 
-            if state.veg_flagh == 0:  # high vegetation (trees)
-                rsinkh = 0.0
+            rsinkh = 0.0  # m/s
+            if state.veg_flagh == 0:
                 state.frh[i] = 0.0
-            else:
-                if state.trmhm > EPS:
-                    ff = 1.0
-                    if state.stt[i] <= TREF:
-                        ff = 0.0
-                    rsinkh = 1.5e-7 * state.sigfh * ff * state.frh[i]  # m/s
-                else:
-                    rsinkh = 0.0
+            elif state.trmhm > 0.0:
+                rsinkh = state.etrh * 1.5e-7 * state.sigfh * state.frh[i] / state.trmhm
 
             state.sinkr[i] = (rsinkl + rsinkh) * state.deltat_fasst / state.delzs[i]  # unitless
         else:
@@ -407,6 +397,7 @@ def soil_moisture(state: FasstState, sm_old, wvco, iceo, sourceo, sinkro, vino, 
 
                 # check for continuity in time
                 t1 = abs(state.vin[i] * state.deltat_fasst / state.delzs[i]) + sd
+                t1 += 0.5 * (state.sinkr[i] + sinkro[i])  # as raízes também mudam a umidade
                 if t1 < EPS:
                     t1 = 1e-2
 
