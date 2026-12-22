@@ -1059,6 +1059,31 @@ def teste_raizes_tiram_a_transpiracao():
         f"rasteira, 3 a 40 h: a folha transpira {folha:.3f} mm; as raízes tiram {raizes:.3f} mm da coluna (limite 5 %)")
 
 
+def teste_raizes_nao_esfriam_o_solo():
+    """Coluna a 10 °C sem fluxo de calor nas pontas, com as raízes tirando 1e-7 m³/m³ por segundo de cada nó por 25 h: a água sai
+    com a temperatura do próprio solo, então a coluna continua a 10 °C."""
+    TAXA = 1e-7
+
+    def soil_moisture(st, sm_old, *a):
+        for i in range(1, st.nnodes + 1):
+            st.sink[i] = TAXA * st.delzs[i]
+            st.soil_moist[i] = sm_old[i] - TAXA * st.deltat_fasst
+        return 0.0, 0.0, 0.0, 0.0, 0.0
+
+    trocas = nucleo_conducao(1.0, 2.0e6, 0.0, 0.0)
+    trocas["soil_moisture"] = soil_moisture
+    with trocar(**trocas):
+        m = modelo([(0.0, 10.0), (2.0, 10.0)], 0.15, 10.0)
+        theta0 = float(m.state.soil_moist[m.state.nnodes])
+        for k in range(25):
+            m.step(None if k == 0 else forcante(k, 10.0))
+        st = m.state
+        pior = max(abs(float(st.stt[i]) - TREF - 10.0) for i in range(1, st.nnodes + 1))
+        theta = float(st.soil_moist[st.nnodes])
+    return pior <= 0.1 and theta < theta0 - 0.008, (f"25 h de retirada (umidade de {theta0:.4f} a {theta:.4f}): maior mudança de temperatura "
+                                           f"{pior:.2f} K (limite 0,1)")
+
+
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
           ("6 capacidade da folhagem", teste_capacidade_folhagem, False),
@@ -1095,7 +1120,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("36 balanço da lâmina", teste_balanco_da_lamina, True),
           ("37 lâmina seca com energia", teste_lamina_seca, True),
           ("38 chuva com o solo cheio", teste_chuva_com_solo_cheio, True),
-          ("39 raízes", teste_raizes_tiram_a_transpiracao, True)]
+          ("39 raízes", teste_raizes_tiram_a_transpiracao, True),
+          ("40 calor das raízes", teste_raizes_nao_esfriam_o_solo, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

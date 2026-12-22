@@ -777,7 +777,9 @@ def soil_tmp(
                 - rhsw
                 + f1 * (rhsu - rhsl)
                 - f1 * (state.fv1[i] + fv1o[i])
-                + f1 * (in_ - out) * (state.stt[i] + told[i])
+                # O calor da água que entra ou sai conta de TREF, como em rhsw e nos fluxos; o Fortran usava kelvin
+                # absolutos, e as raízes esfriavam o solo em dezenas de W/m².
+                + f1 * (in_ - out) * (state.stt[i] + told[i] - 2.0 * TREF)
                 - f1 * (state.flowu[i] * abs(tu - TREF) - state.flowl[i] * abs(tl - TREF))
                 - f1 * (flowuo[i] * abs(tuo - TREF) - flowlo[i] * abs(tlo - TREF))
             )
