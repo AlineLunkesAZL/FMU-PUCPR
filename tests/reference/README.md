@@ -67,11 +67,11 @@ Os valores são os números impressos pelo FASST, sem reformatar.
 | arquivo | linhas (sem cabeçalho) | colunas | sha256 |
 |---|---|---|---|
 | `2026-11-12-grayling-A-fst.csv` | 648 | 49 | `0e773d065e0ecf8e25ef4850b9ab6f1f572db7234a0e4e8f121222801ed3395c` |
-| `2026-11-12-grayling-A-flx.csv` | 648 | 18 | `00c59c40173c2d9a6208d90f4cea0e79d57da873836d9ab7f96c388e7a6d92ed` |
+| `2026-11-12-grayling-A-flx.csv` | 648 | 18 | `f5dea1aa9d13480e0c269de95467c6f2dbc631a101fd1b8d3eb403e3ed0e0538` |
 | `2026-11-12-grayling-A-vgt.csv` | 648 | 22 | `0510c060b8414b6313b0dbd4738335200161c3a13e7c17cab1f775a6d0324abb` |
 | `2026-11-12-grayling-A-grd.csv` | 7776 | 14 | `980857ba29edba9c1b95dc567f5db43f6bdd48f3bd751f352fdd44e3fa134bf5` |
 | `2026-11-12-grayling-B-fst.csv` | 648 | 49 | `12967c0cfa01d478fa3010ae9c858e4fa320edc1543e39f51457652e26e1bce9` |
-| `2026-11-12-grayling-B-flx.csv` | 648 | 18 | `e3f1bc60fc8f61421bbf02baaec99f925c8c73ef4f489a01b78a10c018f45158` |
+| `2026-11-12-grayling-B-flx.csv` | 648 | 18 | `c3a6e844a30d353817e0cec982479aff07384c29fca344714f28d0af742dac3d` |
 | `2026-11-12-grayling-B-vgt.csv` | 648 | 22 | `b17a4b9ab778df54599644e9f99795ea9fce573c4f2f21919bedf97192bc8374` |
 | `2026-11-12-grayling-B-grd.csv` | 7776 | 14 | `39bcc55145e56632852ad93062495aa6f689c6a3c39cfffb8a7be4a90088c6b5` |
 
