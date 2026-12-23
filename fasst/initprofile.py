@@ -65,11 +65,8 @@ Pontos de atencao herdados do Fortran original
   `do i=1,nnodes` -- se `dabs(grthcond(i))<=eps`, o valor calculado na
   iteracao anterior e reaproveitado silenciosamente. Igual ao Fortran
   (variavel local ao escopo da sub-rotina, nao do laço); preservado.
-* `mindeltatm` (criterio de estabilidade da umidade, 0.45*dz^2*theta_max/
-  (K_sat*|h(theta_max)|)) e calculado em todos os nos de solo, mas nunca
-  entra em `deltat_fasst` nem em outra expressao: `deltat_fasst` vem so
-  do criterio termico (`mindeltat`). Igual ao Fortran (linhas 1055-1061
-  do .F90), onde `mindeltatm` tambem so e atribuida.
+* `mindeltatm` (criterio de estabilidade da umidade) entra em `deltat_fasst` desde a correcao D1
+  (o Fortran so o atribuia; ver o relatorio da Fase 1 do plano de correcao).
 * `locate`, no ramo `ttest=='y'`: a interpolacao de `stt(i)` a partir de
   `zti`/`tm` e feita sem nenhuma checagem de que `jj` esteja estritamente
   dentro de `[1, nt0-1]` -- se `locate` devolver `jj==nt0` (`z` fora do
@@ -1087,11 +1084,11 @@ def initprofile(
             )                                                              # s
             mindeltatm = min(mindeltatm, deltatm)
 
-    state.deltat_fasst = mindeltat
-    if state.timstep >= 1.0:
-        state.deltat_fasst = min(max(state.deltat_fasst, 3e2), state.timstep * 3.6e3)
-    else:
-        state.deltat_fasst = min(min(state.deltat_fasst, 1e1), state.timstep * 3.6e3)
+    # D1 (pente fino, Etapa 4): o subpasso respeita os criterios de estabilidade termico e de umidade
+    # (D6), tambem com registro de 1 h. O original tinha piso de 300 s (max(., 3e2)) e ignorava mindeltatm.
+    state.deltat_fasst = min(mindeltat, mindeltatm, state.timstep * 3.6e3)
+    if state.timstep < 1.0:
+        state.deltat_fasst = min(state.deltat_fasst, 1e1)
 
     rstep = state.timstep * 3.6e3 / state.deltat_fasst
     step = int(rstep)

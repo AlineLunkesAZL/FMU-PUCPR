@@ -490,7 +490,9 @@ def soil_tmp(
 
                 rhsDi = 0.0
                 rhsi = 0.0
-                if state.ice[i] + iceo[i] > EPS:
+                # B2/B4 (plano de correcao): nos de solo (ntype <= 25) mudam de fase no fim do subpasso, por
+                # entalpia (new_profile._mudar_fase); aqui o gelo fica fixo e nao ha termo latente.
+                if state.ice[i] + iceo[i] > EPS and state.ntype[i] > 25:
                     rhsDi = 5e-1 * (
                         (LHFUS + spheats(state.stt[i], d2i) * abs(state.stt[i] - TREF)) * rhoi
                         + (LHFUS + spheats(told[i], d2i) * abs(told[i] - TREF)) * dense(told[i], 0.0, d2i)
@@ -1032,7 +1034,11 @@ def soil_tmp(
                 state.bftm[i] = smm + icm
             state.bftm[i] = _round15(state.bftm[i])
 
-            if stc < EPS or state.ice[i] > 0.0:
+            if state.ice[i] > EPS:
+                iflag = 1
+
+            # nos de solo: ver new_profile._mudar_fase (os ramos de solo abaixo ficaram sem uso)
+            if state.node_type[i] == "WA" and (stc < EPS or state.ice[i] > 0.0):
                 minice = 0.0
                 maxice = max(0.0, min(icm + smm, state.bftm[i]))
 

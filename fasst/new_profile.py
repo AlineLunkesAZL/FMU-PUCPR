@@ -447,6 +447,7 @@ from .constants import (
     HT_MIN,
     HT_MINM,
     KVEG,
+    LHFUS,
     MAXCOL,
     MAXN,
     PI,
@@ -601,6 +602,38 @@ SoilTmpFn = Callable[..., Tuple[int, float, float, float]]
 
 
 # ===========================================================================
+def _muda_fase_por_entalpia(state, i: int) -> bool:
+    return i <= state.nnodes and state.ntype[i] <= 25 and state.node_type[i] != "WA"
+
+
+def _mudar_fase(state, d1i, d2i) -> None:
+    """Congela ou derrete, em cada no de solo, so o que o calor sensivel do no permite (B2 + B4).
+
+    Fim de cada subpasso: T < TREF com agua congela e devolve o latente; T > TREF com gelo derrete. A
+    entalpia C*T - L*rho_gelo*gelo e conservada por construcao, sem liga e desliga dentro do Newton.
+    ponytail: congelamento isotermico em TREF; curva de congelamento (agua nao congelada) se for preciso.
+    """
+    for i in range(1, state.nnodes + 1):
+        if not _muda_fase_por_entalpia(state, i):
+            continue
+        dT = state.stt[i] - TREF
+        cap = state.grspheat[i]                                       # J/m3K
+        if dT < 0.0 and state.soil_moist[i] > EPS:
+            sinal = 1.0                                               # congela
+        elif dT > 0.0 and state.ice[i] > EPS:
+            sinal = -1.0                                              # derrete
+        else:
+            continue
+        rhow = dense(state.stt[i], 0.0, d1i)
+        rhoi = dense(min(state.stt[i], TREF), 0.0, d2i)
+        disponivel = state.soil_moist[i] * rhow if sinal > 0 else state.ice[i] * rhoi   # kg/m3
+        dm = min(disponivel, cap * abs(dT) / LHFUS)
+        state.ice[i] = max(0.0, state.ice[i] + sinal * dm / rhoi)
+        state.soil_moist[i] = max(0.0, state.soil_moist[i] - sinal * dm / rhow)
+        state.stt[i] = state.stt[i] + sinal * dm * LHFUS / cap
+        state.phead[i] = head(state, i, state.soil_moist[i])
+
+
 def new_profile(
     state: FasstState,
     save: NewProfileState,
@@ -1651,20 +1684,15 @@ def new_profile(
             if ii > 1:
                 if iter_ == 0:
                     for i in range(1, ntot + 1):
-                        if (y[3, i] > EPS and save.x[3, i] < EPS) or (
-                            y[3, i] < EPS and save.x[3, i] > EPS
-                        ):
-                            told[i] = y[1, i]
-                            wvco[i] = y[2, i]
-                            iceo[i] = y[3, i]
-                            sm_old[i] = y[4, i]
-                            ph_old[i] = y[5, i]
-                        else:
-                            told[i] = save.x[1, i]
-                            wvco[i] = save.x[2, i]
-                            iceo[i] = save.x[3, i]
-                            sm_old[i] = save.x[4, i]
-                            ph_old[i] = save.x[5, i]
+                        # B11 (Fase 1 do plano): o estado antigo do subpasso ii e o FIM do subpasso ii-1 (y).
+                        # save.x guarda o estado no inicio das iteracoes do subpasso anterior, um subpasso
+                        # atrasado: cada subpasso refazia o anterior e so ~metade da energia entrava no solo
+                        # (fracao -> 0,5 com muitos subpassos; 99,99 % com y).
+                        told[i] = y[1, i]
+                        wvco[i] = y[2, i]
+                        iceo[i] = y[3, i]
+                        sm_old[i] = y[4, i]
+                        ph_old[i] = y[5, i]
 
                         sinko[i] = save.x[6, i]
                         sinkro[i] = save.x[7, i]
@@ -1944,6 +1972,8 @@ def new_profile(
             _log.warning("new_profile sem convergir: ano %d dia %d hora %d subpasso %d, saida %d, "
                          "errort %.3g K, errorm %.3g m, residuo |D| %.3g J/m3 e %.3g m3/m3", *reg)
 
+        _mudar_fase(state, d1i, d2i)
+
         # -- soil profile final check for this sub-step (lines 1518-1564) -----
         if ii == state.step:
             for i in range(nnodes + 1, ntemp + 1):
@@ -2025,7 +2055,7 @@ def new_profile(
     for i in range(1, ntemp + 1):
         save.stcalc[i] = state.stt[i]
 
-        if state.ntype[i] < 20:
+        if state.ntype[i] < 20 and not _muda_fase_por_entalpia(state, i):
             if state.soil_moist[i] > 1e-7 and state.stt[i] - TREF < 0.0:
                 state.ice[i] = state.bftm[i] / dense(state.stt[i], 0.0, d2i)
                 state.soil_moist[i] = 0.0
@@ -2110,13 +2140,6 @@ def new_profile(
             for i in range(1, nnodes + 1):
                 state.delzs[i] = state.delzsi[i]
                 state.nz[i] = state.nzi[i]
-
-    for i in range(1, ntot + 1):
-        state.too[i] = told[i]
-        state.woo[i] = wvco[i]
-        state.ioo[i] = iceo[i]
-        state.phoo[i] = ph_old[i]
-        state.smoo[i] = sm_old[i]
 
     state.storll = state.stll
     state.storls = state.stls
@@ -2212,6 +2235,17 @@ def new_profile(
         state.melt[iw] = 0.0
     state.melt[iw] = state.melt[iw] * float(state.stepi)
     state.melt[iw] = _round10(state.melt[iw])
+
+    # B1 (pente fino, Etapa 2): guarda o estado do FIM do ultimo subpasso. Com told/wvco/... (inicio do
+    # subpasso) o 1o subpasso do registro seguinte refazia o ultimo do anterior: 11 de 12 subpassos por hora.
+    # Fica DEPOIS do sflux: ele usa ioo/woo/smoo como estado do inicio do registro (divide por dt*step);
+    # gravado antes, os termos de gelo, vapor e agua de CHeat1 e Sum saiam zerados.
+    for i in range(1, ntot + 1):
+        state.too[i] = state.stt[i]
+        state.woo[i] = state.wvc[i]
+        state.ioo[i] = state.ice[i]
+        state.phoo[i] = state.phead[i]
+        state.smoo[i] = state.soil_moist[i]
 
     overland = _round10(overland)
     state.hpond = _round10(state.hpond)
