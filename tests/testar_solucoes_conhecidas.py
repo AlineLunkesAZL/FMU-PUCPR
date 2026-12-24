@@ -601,7 +601,11 @@ def teste_folha_fechada_dossel():
 
 def teste_folha_fechada_rasteira():
     import fasst.surfenergy as sfe
-    orig, excesso = sfe.sflux, []
+    orig, orig_lv, excesso = sfe.sflux, fm.lowveg_met, []
+
+    def lv(st, *a):
+        st.veg_prp[st.vegl_type, 1] = 1e9             # rsmin enorme: estômatos fechados (rpp ~ 0)
+        return orig_lv(st, *a)
 
     def sf(state, vflag, *a):
         r = orig(state, vflag, *a)
@@ -610,11 +614,13 @@ def teste_folha_fechada_rasteira():
             excesso.append(r.lhw - orvalho)
         return r
     sfe.sflux = npm.sflux = sf
+    fm.lowveg_met = lv
     try:
         _rasteira_caso_b(36)
     finally:
         sfe.sflux = npm.sflux = orig
-    ok = max(excesso, default=0.0) <= 5.0
+        fm.lowveg_met = orig_lv
+    ok = bool(excesso) and max(excesso) <= 5.0       # sem amostra o teste não provou nada
     return ok, (f"rasteira (caso B), 36 h: folha com estômatos fechados ({len(excesso)} chamadas): latente "
                 f"recebido acima do orvalho até {max(excesso, default=0.0):.3g} W/m² (limite 5)")
 
