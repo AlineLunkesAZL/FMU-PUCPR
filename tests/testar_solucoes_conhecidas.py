@@ -105,6 +105,7 @@ passar a valer (alguém corrigiu o erro), o script acusa, para que a marcação 
 Saída 0 quando tudo está como esperado.
 """
 import contextlib
+import copy
 import dataclasses
 import math
 import sys
@@ -174,9 +175,10 @@ def prof(st, i):
 
 
 def entalpia(st):
-    """Entalpia da coluna com os volumes que o soil_tmp usa: delzs, e o espaçamento inteiro no topo."""
+    """Entalpia da coluna com os volumes que o soil_tmp usa: delzs, e meio espaçamento no fundo e no topo (B8; vale para solo exposto)."""
     n = st.nnodes
-    dz = [float(st.delzs[i]) for i in range(1, n)] + [float(st.nz[n] - st.nz[n - 1])]
+    dz = [float(st.delzs[i]) for i in range(1, n)] + [0.5 * float(st.nz[n] - st.nz[n - 1])]
+    dz[0] *= 0.5
     return sum(dz[j] * (float(st.grspheat[j + 1]) * (float(st.stt[j + 1]) - TREF)
                         - RHO_GELO * LHFUS * float(st.ice[j + 1])) for j in range(n))
 
@@ -341,12 +343,97 @@ def teste_capacidade_folhagem():
 
 
 def teste_volume_no_superficie():
-    st, n = _rasteira_caso_b()
-    z = lambda i: float(st.nz[i])  # noqa: E731
-    usado, fisico = 0.5 * (z(n + 1) - z(n - 1)), 0.5 * (z(n) - z(n - 1))
+    """C4: o volume que o soil_tmp recebe para o nó de cima do solo (delzt) é o da metade de baixo."""
+    visto = {}
+    original = fm.soil_tmp
+
+    def sonda(st, *a, **k):
+        visto["zt"], visto["delzt"] = [float(x) for x in a[12]], [float(x) for x in a[13]]
+        return original(st, *a, **k)
+
+    with trocar(soil_tmp=sonda):
+        st, n = _rasteira_caso_b(2)
+    zt, delzt = visto["zt"], visto["delzt"]
+    usado, fisico = delzt[n], 0.5 * (zt[n] - zt[n - 1])
     ok = usado <= fisico + 1e-9
     return ok, (f"nó de cima do solo: Δz usado {usado:.4f} m, metade da distância ao nó de baixo {fisico:.4f} m; "
                 f"capacidade {float(st.grspheat[n]) * usado:.3g} contra {float(st.grspheat[n]) * fisico:.3g} J/m²K")
+
+
+def teste_volumes_do_fundo():
+    """B8: fundo e topo do solo sao fronteiras. Com solo nu (caso A) os volumes dos nos 1 a nnodes somam a
+    coluna. Com rasteira (caso B) so o fundo: os nos 1 a nnodes-1 vao ate o meio do ultimo intervalo; o no
+    de cima ainda leva metade da folhagem (C4, teste 7)."""
+    met = ler_met(MET)
+    original = fm.soil_tmp
+    ok, partes = True, []
+    for caso in "AB":
+        visto = {}
+
+        def sonda(st, *a, **k):
+            visto["zt"], visto["delzt"] = [float(x) for x in a[12]], [float(x) for x in a[13]]
+            visto["n"] = int(st.nnodes)
+            return original(st, *a, **k)
+
+        with trocar(soil_tmp=sonda):
+            m = FasstStep(parametros(caso), registro(met[0]))
+            m.step(None)
+        zt, delzt, n = visto["zt"], visto["delzt"], visto["n"]
+        if caso == "A":
+            soma, coluna = sum(delzt[1:n + 1]), zt[n] - zt[1]
+        else:
+            soma, coluna = sum(delzt[1:n]), 0.5 * (zt[n] + zt[n - 1]) - zt[1]
+        ok = ok and abs(soma - coluna) <= 1e-6
+        partes.append(f"caso {caso}: volumes {soma:.4f} m, coluna {coluna:.4f} m")
+    return ok, "; ".join(partes)
+
+
+def teste_agua_nas_fronteiras():
+    """B8: com a coluna toda a mesma temperatura, a água que entra num nó de fronteira (fundo e topo do solo
+    nu) não pode mudar a temperatura dele: o fluxo e o armazenamento de calor têm de usar o mesmo volume."""
+    guardado = []
+    original = fm.soil_tmp
+
+    def sonda(st, *a):
+        if not guardado:
+            guardado.append(copy.deepcopy((st, a)))
+        return original(st, *a)
+
+    with trocar(soil_tmp=sonda):
+        FasstStep(parametros("A"), registro(ler_met(MET)[0])).step(None)
+
+    def rodar(no, dtheta):
+        st, a = copy.deepcopy(guardado[0])
+        # a[9:] segue a assinatura de soil_tmp depois de airo
+        (dmet, grthcondo, grspheato, zt, delzt, told, iceo, wvco, flowuo, flowlo, fv1o, sinko, sourceo,
+         ph_old, sm_old) = a[9:24]
+        t, n = 293.15, st.nnodes + 1
+        st.stt[:] = st.too[:] = t
+        told[:] = t
+        st.ice[:] = 0.0
+        iceo[:] = 0.0
+        wvco[1:n] = st.wvc[1:n]
+        ph_old[1:n] = st.phead[1:n]
+        sm_old[1:n] = st.soil_moist[1:n]
+        for v in (st.flowu, st.flowl, st.fv1, st.sink, st.source, flowuo, flowlo, fv1o, sinko, sourceo):
+            v[:] = 0.0
+        sm_old[no] -= dtheta
+        # calor advectado (W/m2/K, positivo para cima) pela água que enche o nó: entra pela face de dentro
+        f = 4.19e6 * dtheta * float(st.delzs[no]) / st.deltat_fasst
+        if no == 1:
+            st.flowu[no] = flowuo[no] = -f
+        else:
+            st.flowl[no] = flowlo[no] = f
+        original(st, *a)
+        return float(st.stt[no])
+
+    st = guardado[0][0]
+    ok, partes = True, []
+    for nome, no in (("fundo", 1), ("topo", st.nnodes)):
+        dt = rodar(no, 0.0005) - rodar(no, 0.0)
+        ok = ok and abs(dt) <= 0.003
+        partes.append(f"{nome}: {dt:+.3f} K")
+    return ok, "água entrando (+0,0005 m3/m3) em coluna isotérmica muda o nó em " + ", ".join(partes) + " (limite 0,003 K; acima de 0,0005 m3/m3 o limitador de 0,25 K esconde o erro)"
 
 
 def teste_subpasso_estavel():
@@ -638,6 +725,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
           ("6 capacidade da folhagem", teste_capacidade_folhagem, False),
           ("7 volume do nó de superfície", teste_volume_no_superficie, False),
+          ("8b volumes do fundo", teste_volumes_do_fundo, True),
+          ("8c água nas fronteiras", teste_agua_nas_fronteiras, True),
           ("8 subpasso estável", teste_subpasso_estavel, True),
           ("9 evaporação remove água", teste_evaporacao_remove_agua, False),
           ("10 interceptação", teste_interceptacao, False),
