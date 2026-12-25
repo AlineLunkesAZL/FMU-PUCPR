@@ -21,7 +21,7 @@ Convencoes:
 - saidas gravadas em tests/saida/ (fora do git).
 - so compara ate a 1a hora com gelo na baseline (`antes_do_gelo`): dali em diante o calor
   latente de congelamento tem o sinal corrigido em fasst/soil_tmp.py e o FASST-Python difere do
-  Fortran de proposito. Caso A: sem gelo, 648 h. Caso B: ate 23/09/1992 6h.
+  Fortran de proposito. Caso A: sem gelo, 648 h. Caso B: sem gelo desde a Fase 3, 648 h.
 """
 import csv
 import datetime

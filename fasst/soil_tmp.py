@@ -637,6 +637,8 @@ def soil_tmp(
                         delzt[i + 1] + delzt[i]
                     )
 
+                # O no da folhagem (i == ntemp em icase 2 e 3) recebe so o fluxo dele, isurff. O Fortran
+                # subtraia tambem isurfg (q2*), e o fluxo do solo entrava duas vezes na coluna.
                 if icase == 0:
                     # no veg, no snow
                     q1lhsb = disurfg
@@ -657,11 +659,8 @@ def soil_tmp(
                         out = 0.0
                         in_ = 0.0
                         q1lhsb = disurff
-                        q2lhsb = -disurfgf
                         q1lhsa = disurffg
-                        q2lhsa = -disurfg
                         q1rhs = state.isurfoldf + isurff
-                        q2rhs = -(state.isurfoldg + isurfg)
                     else:
                         q1lhsb = disurfg
                         q1lhsc = disurfgf
@@ -672,11 +671,8 @@ def soil_tmp(
                         out = 0.0
                         in_ = 0.0
                         q1lhsb = disurff
-                        q2lhsb = -disurfgf
                         q1lhsa = disurffg
-                        q2lhsa = -disurfg
                         q1rhs = state.isurfoldf + isurff
-                        q2rhs = -(state.isurfoldg + isurfg)
                     elif ntemp - 1 >= i >= nnodes + 1:
                         out = 0.0
                         in_ = 0.0
@@ -757,7 +753,9 @@ def soil_tmp(
                     - rhsDi * lhs1
                     + rhsDv * lhs2
                     + rhsDl * lhs3
-                    + f1 * (q1lhsb - q2lhsb)
+                    # B = −∂D/∂T, e q1lhsb é ∂F/∂T: entra com menos, como nos nós do meio. O Fortran
+                    # somava, e com capacidade pequena a diagonal ficava negativa (Newton divergia).
+                    - f1 * (q1lhsb - q2lhsb)
                 )
             else:
                 A[i] = -f1 * kthl / (zt[i] - zt[i - 1]) - f1 * 5e-1 * state.flowl[i]
@@ -774,7 +772,7 @@ def soil_tmp(
                 C[i] = (
                     -f1 * kthu / (zt[i + 1] - zt[i])
                     - f1 * 5e-1 * state.flowu[i]
-                    + f1 * (q1lhsc - q2lhsc)
+                    - f1 * (q1lhsc - q2lhsc)
                 )
 
             D[i] = (
