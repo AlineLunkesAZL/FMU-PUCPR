@@ -7,7 +7,7 @@ A comparação com a baseline vai só até a primeira hora com gelo no `.grd` de
 (`antes_do_gelo`). O calor latente de congelamento tem o sinal corrigido em
 `fasst/soil_tmp.py` (o Fortran tinha o sinal de quem esfria, e o Newton não convergia ao
 congelar), então daí em diante o FASST-Python difere do Fortran de propósito. Caso A: sem gelo,
-as 648 h. Caso B: 199 h, até 23/09/1992 6 h (o primeiro gelo é às 7 h).
+as 648 h. Caso B: desde a Fase 3 a baseline não tem gelo, e a comparação também vai às 648 h.
 
 ```
 python -B tests/comparar_baseline_grayling.py --controle   # comparador: baseline x baseline
@@ -34,8 +34,7 @@ Newton (`fasst.new_profile._MAXITER`) em 10, 20 e 50. Os critérios:
   em que ela esfria e para em 0 °C (a água começando a congelar);
 - `theta` fica entre 0 e a porosidade (0,375);
 - com o limite 10, as horas em que o Newton aceitou algum subpasso sem convergir (saída
-  `n_nao_conv` do adaptador e da FMU) são exatamente as medidas: 17/09 2–3 h, 19/09 21 h,
-  20/09 6 h e 24/09 6 h. Se uma mudança no FASST mudar essa lista, confira e atualize
+  `n_nao_conv` do adaptador e da FMU) são exatamente as medidas: 17/09 2–3 h e 23/09 3 h. Se uma mudança no FASST mudar essa lista, confira e atualize
   `NAO_CONVERGE`.
 
 Com o sinal antigo do calor latente (no código do PR #15), o teste falha: 23/09 ia a −4,19 / −3,24 /
