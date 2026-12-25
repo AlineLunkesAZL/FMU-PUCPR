@@ -50,7 +50,7 @@ Trinta e um casos, cada um com alguns segundos a meio minuto. A docstring do scr
 4. resfriamento só por onda longa;
 5. princípio do máximo;
 6. capacidade térmica da folhagem da rasteira (caso B);
-7. volume do nó de cima do solo sob a rasteira (C4, corrigido na Fase 4); 8b. volumes do solo somam a coluna (B8, corrigido na Fase 2); 8c. água entrando nos nós de fronteira não muda a temperatura de uma coluna isotérmica;
+7. volume do nó de cima do solo sob a rasteira (C4, corrigido na Fase 4); 8b. volumes do solo somam a coluna (B8, corrigido na Fase 2); 8c. água entrando nos nós de fronteira, com e sem rasteira, não muda a temperatura de uma coluna isotérmica;
 8. subpasso interno dentro do critério de estabilidade do próprio `initprofile`;
 9. evaporação do solo sob a rasteira removendo a água correspondente ao latente;
 10. interceptação da chuva pela rasteira;

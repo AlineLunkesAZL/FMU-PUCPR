@@ -386,8 +386,15 @@ def teste_volumes_do_fundo():
 
 
 def teste_agua_nas_fronteiras():
-    """B8: com a coluna toda a mesma temperatura, a água que entra num nó de fronteira (fundo e topo do solo
-    nu) não pode mudar a temperatura dele: o fluxo e o armazenamento de calor têm de usar o mesmo volume."""
+    """B8: com a coluna toda a mesma temperatura, a água que entra num nó de fronteira do solo (fundo e topo, com
+    e sem rasteira) não pode mudar a temperatura dele: o fluxo e o armazenamento de calor têm de usar o mesmo volume."""
+    resultados = [_agua_nas_fronteiras(caso) for caso in "AB"]
+    return all(ok for ok, _ in resultados), (
+        "água entrando (+0,0005 m3/m3) em coluna isotérmica muda o nó em " + "; ".join(txt for _, txt in resultados)
+        + " (limite 0,003 K; acima de 0,0005 m3/m3 o limitador de 0,25 K esconde o erro)")
+
+
+def _agua_nas_fronteiras(caso):
     guardado = []
     original = fm.soil_tmp
 
@@ -397,7 +404,7 @@ def teste_agua_nas_fronteiras():
         return original(st, *a)
 
     with trocar(soil_tmp=sonda):
-        FasstStep(parametros("A"), registro(ler_met(MET)[0])).step(None)
+        FasstStep(parametros(caso), registro(ler_met(MET)[0])).step(None)
 
     def rodar(no, dtheta):
         st, a = copy.deepcopy(guardado[0])
@@ -430,7 +437,7 @@ def teste_agua_nas_fronteiras():
         dt = rodar(no, 0.0005) - rodar(no, 0.0)
         ok = ok and abs(dt) <= 0.003
         partes.append(f"{nome}: {dt:+.3f} K")
-    return ok, "água entrando (+0,0005 m3/m3) em coluna isotérmica muda o nó em " + ", ".join(partes) + " (limite 0,003 K; acima de 0,0005 m3/m3 o limitador de 0,25 K esconde o erro)"
+    return ok, f"caso {caso}, " + ", ".join(partes)
 
 
 def teste_subpasso_estavel():
