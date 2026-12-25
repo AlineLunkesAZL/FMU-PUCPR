@@ -105,6 +105,7 @@ passar a valer (alguém corrigiu o erro), o script acusa, para que a marcação 
 Saída 0 quando tudo está como esperado.
 """
 import contextlib
+import copy
 import dataclasses
 import math
 import sys
@@ -384,6 +385,54 @@ def teste_volumes_do_fundo():
     return ok, "; ".join(partes)
 
 
+def teste_agua_nas_fronteiras():
+    """B8: com a coluna toda a mesma temperatura, a água que entra num nó de fronteira (fundo e topo do solo
+    nu) não pode mudar a temperatura dele: o fluxo e o armazenamento de calor têm de usar o mesmo volume."""
+    guardado = []
+    original = fm.soil_tmp
+
+    def sonda(st, *a):
+        if not guardado:
+            guardado.append(copy.deepcopy((st, a)))
+        return original(st, *a)
+
+    with trocar(soil_tmp=sonda):
+        FasstStep(parametros("A"), registro(ler_met(MET)[0])).step(None)
+
+    def rodar(no, dtheta):
+        st, a = copy.deepcopy(guardado[0])
+        # a[9:] segue a assinatura de soil_tmp depois de airo
+        (dmet, grthcondo, grspheato, zt, delzt, told, iceo, wvco, flowuo, flowlo, fv1o, sinko, sourceo,
+         ph_old, sm_old) = a[9:24]
+        t, n = 293.15, st.nnodes + 1
+        st.stt[:] = st.too[:] = t
+        told[:] = t
+        st.ice[:] = 0.0
+        iceo[:] = 0.0
+        wvco[1:n] = st.wvc[1:n]
+        ph_old[1:n] = st.phead[1:n]
+        sm_old[1:n] = st.soil_moist[1:n]
+        for v in (st.flowu, st.flowl, st.fv1, st.sink, st.source, flowuo, flowlo, fv1o, sinko, sourceo):
+            v[:] = 0.0
+        sm_old[no] -= dtheta
+        # calor advectado (W/m2/K, positivo para cima) pela água que enche o nó: entra pela face de dentro
+        f = 4.19e6 * dtheta * float(st.delzs[no]) / st.deltat_fasst
+        if no == 1:
+            st.flowu[no] = flowuo[no] = -f
+        else:
+            st.flowl[no] = flowlo[no] = f
+        original(st, *a)
+        return float(st.stt[no])
+
+    st = guardado[0][0]
+    ok, partes = True, []
+    for nome, no in (("fundo", 1), ("topo", st.nnodes)):
+        dt = rodar(no, 0.0005) - rodar(no, 0.0)
+        ok = ok and abs(dt) <= 0.003
+        partes.append(f"{nome}: {dt:+.3f} K")
+    return ok, "água entrando (+0,0005 m3/m3) em coluna isotérmica muda o nó em " + ", ".join(partes) + " (limite 0,003 K; acima de 0,0005 m3/m3 o limitador de 0,25 K esconde o erro)"
+
+
 def teste_subpasso_estavel():
     st, n = _rasteira_caso_b(1)
     lim = min(0.45 * float(st.delzs[i]) ** 2 * float(st.grspheat[i]) / float(st.grthcond[i])
@@ -598,7 +647,11 @@ def teste_folha_fechada_dossel():
 
 def teste_folha_fechada_rasteira():
     import fasst.surfenergy as sfe
-    orig, excesso = sfe.sflux, []
+    orig, orig_lv, excesso = sfe.sflux, fm.lowveg_met, []
+
+    def lv(st, *a):
+        st.veg_prp[st.vegl_type, 1] = 1e9             # rsmin enorme: estômatos fechados (rpp ~ 0)
+        return orig_lv(st, *a)
 
     def sf(state, vflag, *a):
         r = orig(state, vflag, *a)
@@ -607,11 +660,13 @@ def teste_folha_fechada_rasteira():
             excesso.append(r.lhw - orvalho)
         return r
     sfe.sflux = npm.sflux = sf
+    fm.lowveg_met = lv
     try:
         _rasteira_caso_b(36)
     finally:
         sfe.sflux = npm.sflux = orig
-    ok = max(excesso, default=0.0) <= 5.0
+        fm.lowveg_met = orig_lv
+    ok = bool(excesso) and max(excesso) <= 5.0       # sem amostra o teste não provou nada
     return ok, (f"rasteira (caso B), 36 h: folha com estômatos fechados ({len(excesso)} chamadas): latente "
                 f"recebido acima do orvalho até {max(excesso, default=0.0):.3g} W/m² (limite 5)")
 
@@ -855,6 +910,7 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("6 capacidade da folhagem", teste_capacidade_folhagem, False),
           ("7 volume do nó de superfície", teste_volume_no_superficie, True),
           ("8b volumes do fundo", teste_volumes_do_fundo, True),
+          ("8c água nas fronteiras", teste_agua_nas_fronteiras, True),
           ("8 subpasso estável", teste_subpasso_estavel, True),
           ("9 evaporação remove água", teste_evaporacao_remove_agua, False),
           ("10 interceptação", teste_interceptacao, False),

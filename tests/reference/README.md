@@ -1,8 +1,10 @@
 # Baseline de referência: FASST Python, caso Grayling (MI, 1992)
 
 Gerado pelo Python. **Esta versão não é mais igual ao Fortran:** inclui as correções da Fase 1 do plano de
-correção (B1, B11, D1) e a mudança de fase por entalpia (B2/B4). A anterior, igual ao Fortran, está no
-histórico (tag `v0.1-baseline-grayling`; antes da Fase 1, `baseline-antes-fase1`).
+correção (B1, B11, D1), a mudança de fase por entalpia (B2/B4), a Fase 2 (B8, volume dos nós de fronteira) e a Fase 3
+(calor latente da água na rasteira).
+A primeira, igual ao Fortran, está no histórico (tag `v0.1-baseline-grayling`; antes da Fase 1,
+`baseline-antes-fase1`; antes da Fase 2, `baseline-antes-fase2`; antes da Fase 3, `baseline-antes-fase3`).
 
 Esta é a "resposta certa" para os testes de regressão da FMU. Os CSVs são a saída do FASST
 em Python nos dois casos do pacote `referencia_fortran_grayling` (enviado pela orientadora).
@@ -10,7 +12,7 @@ em Python nos dois casos do pacote `referencia_fortran_grayling` (enviado pela o
 
 | item | valor |
 |---|---|
-| código | PR #15 (`6462712`) + B1, B11, D1, B2/B4 |
+| código | `main` após o PR #17 (`cce7635`) + Fase 3 (PR #18) |
 | Python | 3.14.10 |
 | NumPy | 2.5.2 |
 | sistema | Windows-10-10.0.19045-SP0 |
@@ -66,14 +68,14 @@ Os valores são os números impressos pelo FASST, sem reformatar.
 
 | arquivo | linhas (sem cabeçalho) | colunas | sha256 |
 |---|---|---|---|
-| `2026-11-12-grayling-A-fst.csv` | 648 | 49 | `0e773d065e0ecf8e25ef4850b9ab6f1f572db7234a0e4e8f121222801ed3395c` |
-| `2026-11-12-grayling-A-flx.csv` | 648 | 18 | `00c59c40173c2d9a6208d90f4cea0e79d57da873836d9ab7f96c388e7a6d92ed` |
-| `2026-11-12-grayling-A-vgt.csv` | 648 | 22 | `0510c060b8414b6313b0dbd4738335200161c3a13e7c17cab1f775a6d0324abb` |
-| `2026-11-12-grayling-A-grd.csv` | 7776 | 14 | `980857ba29edba9c1b95dc567f5db43f6bdd48f3bd751f352fdd44e3fa134bf5` |
-| `2026-11-12-grayling-B-fst.csv` | 648 | 49 | `12967c0cfa01d478fa3010ae9c858e4fa320edc1543e39f51457652e26e1bce9` |
-| `2026-11-12-grayling-B-flx.csv` | 648 | 18 | `e3f1bc60fc8f61421bbf02baaec99f925c8c73ef4f489a01b78a10c018f45158` |
-| `2026-11-12-grayling-B-vgt.csv` | 648 | 22 | `b17a4b9ab778df54599644e9f99795ea9fce573c4f2f21919bedf97192bc8374` |
-| `2026-11-12-grayling-B-grd.csv` | 7776 | 14 | `39bcc55145e56632852ad93062495aa6f689c6a3c39cfffb8a7be4a90088c6b5` |
+| `2026-11-12-grayling-A-fst.csv` | 648 | 49 | `7bcec7dc1175e4cbae9848e6dab58e5c8e0b2587de6fa0618cacd0997a2240d8` |
+| `2026-11-12-grayling-A-flx.csv` | 648 | 18 | `5ef8b20943128b5d739ce3b87ad100f8ee6ed775e868e7894bee75cd5d90f790` |
+| `2026-11-12-grayling-A-vgt.csv` | 648 | 22 | `581e5b8e1a55fe0958afc62873370a50403613a46db0c4024425f5dbded241c6` |
+| `2026-11-12-grayling-A-grd.csv` | 7776 | 14 | `46993077379bc0ccbe2b7d78c12dc02f47abbc814870413f4bd479cb17e9c26d` |
+| `2026-11-12-grayling-B-fst.csv` | 648 | 49 | `e3ab861684c988eefc8356d700c1455da8b5e2f518891e4bf4035e5ff14a167f` |
+| `2026-11-12-grayling-B-flx.csv` | 648 | 18 | `86e13cfb4b88782df639425ca2fd0685dae23035e4ceef52029b1ed286162c3f` |
+| `2026-11-12-grayling-B-vgt.csv` | 648 | 22 | `d061489c9214ac92b84ae87bc0189ff685d065b20ddd8fed4f19b250999a71bf` |
+| `2026-11-12-grayling-B-grd.csv` | 7776 | 14 | `61e1a33037a4f21bc39a216fa3b320f8540d6f2805e46eaf2c5921a8d980a6b2` |
 
 `fst` = superfície, `flx` = fluxos de energia, `vgt` = vegetação, `grd` = perfil do solo
 (12 nós por hora, chave `N`).
