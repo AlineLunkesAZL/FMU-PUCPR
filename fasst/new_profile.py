@@ -2149,15 +2149,6 @@ def new_profile(
                 state.delzs[i] = state.delzsi[i]
                 state.nz[i] = state.nzi[i]
 
-    # B1 (pente fino, Etapa 2): guarda o estado do FIM do ultimo subpasso. Com told/wvco/... (inicio do
-    # subpasso) o 1o subpasso do registro seguinte refazia o ultimo do anterior: 11 de 12 subpassos por hora.
-    for i in range(1, ntot + 1):
-        state.too[i] = state.stt[i]
-        state.woo[i] = state.wvc[i]
-        state.ioo[i] = state.ice[i]
-        state.phoo[i] = state.phead[i]
-        state.smoo[i] = state.soil_moist[i]
-
     state.storll = state.stll
     state.storls = state.stls
     save.airo = dmet[4]
@@ -2252,6 +2243,17 @@ def new_profile(
         state.melt[iw] = 0.0
     state.melt[iw] = state.melt[iw] * float(state.stepi)
     state.melt[iw] = _round10(state.melt[iw])
+
+    # B1 (pente fino, Etapa 2): guarda o estado do FIM do ultimo subpasso. Com told/wvco/... (inicio do
+    # subpasso) o 1o subpasso do registro seguinte refazia o ultimo do anterior: 11 de 12 subpassos por hora.
+    # Fica DEPOIS do sflux: ele usa ioo/woo/smoo como estado do inicio do registro (divide por dt*step);
+    # gravado antes, os termos de gelo, vapor e agua de CHeat1 e Sum saiam zerados.
+    for i in range(1, ntot + 1):
+        state.too[i] = state.stt[i]
+        state.woo[i] = state.wvc[i]
+        state.ioo[i] = state.ice[i]
+        state.phoo[i] = state.phead[i]
+        state.smoo[i] = state.soil_moist[i]
 
     overland = _round10(overland)
     state.hpond = _round10(state.hpond)
