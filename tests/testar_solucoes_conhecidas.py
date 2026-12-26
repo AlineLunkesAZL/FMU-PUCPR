@@ -33,9 +33,13 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    FALHA ESPERADA: guarda 1,2·10⁶ J/m²K, como uma laje de água de ~30 cm. É a causa do atraso
    de ~4 h da folhagem (Etapa 3 do pente fino).
 7. Volume do nó de cima do solo sob a rasteira. O Δz do nó deve ser a metade da distância ao nó
-   de baixo (0,0075 m). FALHA ESPERADA: new_profile.py:1428-1431 usa metade da distância entre
-   os vizinhos, e a metade de baixo da folhagem entra como solo (0,24 m). É a causa do atraso de
-   ~4 h da superfície do solo (Etapa 3).
+   de baixo (0,0075 m). O new_profile usava metade da distância entre os vizinhos, e a metade de
+   baixo da folhagem entrava como solo (0,24 m), o que atrasava a superfície do solo (Etapa 3).
+   Passa desde a Fase 4 (C4).
+   8b. Os volumes térmicos do solo, do fundo ao topo, somam a altura da coluna. O fundo foi
+   corrigido na Fase 2 (B8); a soma com rasteira fecha desde a Fase 4 (C4).
+   8c. Água que entra num nó de fronteira de uma coluna isotérmica não muda a temperatura dele, com
+   e sem rasteira. Passa sem rasteira desde a Fase 2 (B8) e com rasteira desde a Fase 4 (C4).
 
 8. Subpasso interno do caso B. O initprofile calcula o critério de estabilidade de cada nó,
    0,45·Δz²·ρc/k, e o subpasso deve ficar abaixo do menor deles. Passa desde a
@@ -73,9 +77,9 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    16. a mista com fração de alta 0 deve ser igual à rasteira;
    17. a mista com fração de alta 1 é comparada com a alta também com fração 1: numa mistura de
        áreas seriam iguais; na montagem empilhada, a diferença é a rasteira sob o dossel.
-   FALHAS ESPERADAS: 6,9, 12,8 e 9,0 K (3,6, 6,5 e 9,5 K antes das correções de G, do teto e de
-   Sij). Com LAI ou fração 0 o dossel continua ligado: perde o calor sensível e o latente, que
-   escalam com eles, mas continua irradiando e esfria sem limite (Etapa 6).
+   FALHAS ESPERADAS: 7,3, 16,7 e 8,5 K (medido na Fase 4). Com LAI ou fração 0
+   o dossel continua ligado: perde o calor sensível e o latente, que escalam com eles, mas continua
+   irradiando e esfria sem limite (Etapa 6).
 
 18. Camada-limite das folhas do dossel. canopy_moist (module_canopy.py:1395) usa
    cf = 1 + 0,3/U, sem o 0,01 do coeficiente de Deardorff (1978), Cf = 0,01·(1 + 0,3/U), que
@@ -83,11 +87,10 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    ESPERADA: fica entre 0,25 e 3 s/m, e o coeficiente de calor sensível da folhagem chega a
    ~3000 W/m²K (Etapa 7 do pente fino).
 19. Estômatos da rasteira (caso B). A resistência estomática não pode ficar abaixo de
-   rsmin/LAI. FALHA ESPERADA: module_lowveg.py:287-296 compara a umidade das raízes, ponderada
-   por rk, com a soma do ponto de murcha e da capacidade de campo de todos os nós, sem peso; f2
-   fica 0, e com f2 = 0 o código deixa a resistência em 0 (estômatos abertos ao máximo), onde
-   o IFS a leva ao infinito. Fica 0 nas 24 h. O dossel usa a mesma conta
-   (module_canopy.py:1350-1366). Muda o caso B: precisa de decisão do grupo (Etapa 7).
+   rsmin/LAI. O lowveg_met comparava a umidade das raízes, ponderada por rk, com a soma do ponto
+   de murcha e da capacidade de campo de todos os nós, sem peso; f2 ficava 0, e com f2 = 0 a
+   resistência ficava em 0 (estômatos abertos ao máximo), onde o IFS a leva ao infinito (Etapa 7).
+   Passa desde a Fase 3. O dossel ainda usa a conta antiga (canopy_moist em module_canopy.py).
 20. Folha seca do dossel com estômatos fechados. Sem orvalho possível (folha mais quente que
    o ar), ela não pode receber calor latente. FALHA ESPERADA: canopy_moist calcula o fluxo como
    (q_af − rpp·q_sat) (module_canopy.py:1453); com rpp = 0 sobra q_af, e a folha recebe
@@ -96,8 +99,10 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    fluxo rpp·(q_af − q_sat), a forma de Deardorff; com ela, passa (Etapa 7).
 21. Folha da rasteira com estômatos fechados (caso B). O mesmo que o caso 20, no sflux da
    folha (sflux.py:487, lh·(q_af − r1·q_sat) com r1 = rpp): o latente recebido não pode passar
-   do que o orvalho permite, lh·(q_af − q_sat). FALHA ESPERADA: passa em 94 W/m² nas primeiras
-   36 h. Muda o caso B: precisa de decisão do grupo (Etapa 7).
+   do que o orvalho permite, lh·(q_af − q_sat). Passava em 94 W/m² nas primeiras 36 h (Etapa 7).
+   Passa desde a Fase 3.
+22 a 32. Convergência, congelamento, rasteira e troca com vento fraco: a lista está em
+   tests/README.md, e o critério de cada um, na docstring da função.
 
 Uma FALHA ESPERADA documenta um erro do código atual sem deixar o CI vermelho. Se o teste
 passar a valer (alguém corrigiu o erro), o script acusa, para que a marcação seja retirada.

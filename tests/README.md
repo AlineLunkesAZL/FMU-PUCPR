@@ -43,14 +43,14 @@ Com o sinal antigo do calor latente (no código do PR #15), o teste falha: 23/09
 
 ## `testar_solucoes_conhecidas.py`: soluções conhecidas
 
-Trinta e dois casos, cada um com alguns segundos a meio minuto. A docstring do script descreve cada caso e seu limite:
+Trinta e dois casos, cada um com alguns segundos a meio minuto. A docstring do script (casos 1 a 21) e a de cada função (22 a 32) descrevem o caso e seu limite:
 1. degrau de fluxo num meio semi-infinito (erfc);
 2. estado estacionário linear;
 3. avanço da frente de congelamento (Stefan);
 4. resfriamento só por onda longa;
 5. princípio do máximo;
 6. capacidade térmica da folhagem da rasteira (caso B);
-7. volume do nó de cima do solo sob a rasteira (C4, corrigido na Fase 4); 8b. volumes do solo somam a coluna (B8, corrigido na Fase 2); 8c. água entrando nos nós de fronteira, com e sem rasteira, não muda a temperatura de uma coluna isotérmica;
+7. volume do nó de cima do solo sob a rasteira (C4, corrigido na Fase 4); 8b. volumes do solo somam a coluna (B8, corrigido na Fase 2; com rasteira, C4, na Fase 4); 8c. água entrando nos nós de fronteira, com e sem rasteira, não muda a temperatura de uma coluna isotérmica;
 8. subpasso interno dentro do critério de estabilidade do próprio `initprofile`;
 9. evaporação do solo sob a rasteira removendo a água correspondente ao latente;
 10. interceptação da chuva pela rasteira;
@@ -75,11 +75,11 @@ Trinta e dois casos, cada um com alguns segundos a meio minuto. A docstring do s
 32. com vento fraco e superfície quente, o coeficiente de troca do `newdrag` não zera, não dispara e é contínuo em Rib = −5.
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
-fluxo do fundo, para isolar a condução. Os casos 6, 7, 9, 10, 13, 15 a 18, 20 e 23 são FALHAS
+fluxo do fundo, para isolar a condução. Os casos 6, 9, 10, 13, 15 a 18 e 20 são FALHAS
 ESPERADAS: documentam erros do código atual, achados nas Etapas 2 a 7 do pente fino. O script
 sai com 0 enquanto eles falham, e com 1 se um deles passar, para que a marcação seja retirada junto com a correção.
 Os casos 1, 3, 4, 5 e 8 passam desde as correções da Fase 1 e da mudança de fase por entalpia, e
-os casos 11, 12 e 14 desde as correções do dossel da Etapa 6.
+os casos 11, 12 e 14 desde as correções do dossel da Etapa 6. Os casos 7, 23, 31 e 32 passam desde a Fase 4, e o 8b e o 8c, com rasteira, também.
 `--sinal-antigo` roda o caso 3 com o calor latente ao contrário na mudança de fase (congelar esfria o
 nó) e sai com 0 se o caso falhar, como deve.
 
