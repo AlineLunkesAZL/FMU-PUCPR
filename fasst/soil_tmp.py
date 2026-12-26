@@ -584,9 +584,9 @@ def soil_tmp(
 
                         lhs2 = -(rhov[i] / rhow) * didT
 
-            # B8: nos de fronteira (fundo, e topo com solo nu) tem meio volume termico (delzt), mas o balanco de
-            # agua usa delzs inteiro; o calor da variacao de agua tem de usar o mesmo volume do fluxo (teste 8c).
-            if i == 1 or i == nnodes == ntemp:
+            # B8: nos de fronteira do solo (fundo e topo, com ou sem rasteira) tem meio volume termico (delzt), mas
+            # o balanco de agua usa delzs inteiro; o calor da variacao de agua usa o volume do fluxo (teste 8c).
+            if i == 1 or i == nnodes:
                 rhsw = rhsw * state.delzs[i] / delzt[i]
 
             lhs1 = _round20(lhs1)
