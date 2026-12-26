@@ -97,7 +97,7 @@ gravada. Também confere a data (`Year`, `JD`, `Hr`, `M`) de cada linha.
 
 `FasstAdaptador.passo` (`fasst_adaptador.py`) recebe só as entradas da FMU, em SI, e
 calcula a data e o ângulo zenital por conta própria. Também compara na precisão impressa: a
-maior diferença nas 648 h é 0,004997 em `Grtemp` (baseline com 2 casas), apesar de o zênite
+maior diferença nas 648 h é 0,004998 em `Grtemp` (baseline com 2 casas), apesar de o zênite
 do `sol_zen` diferir até 0,72° do `.met`.
 
 | saída do adaptador | coluna da baseline | casos |

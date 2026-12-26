@@ -1,10 +1,12 @@
 # Baseline de referência: FASST Python, caso Grayling (MI, 1992)
 
 Gerado pelo Python. **Esta versão não é mais igual ao Fortran:** inclui as correções da Fase 1 do plano de
-correção (B1, B11, D1), a mudança de fase por entalpia (B2/B4), a Fase 2 (B8, volume dos nós de fronteira) e a Fase 3
-(calor latente da água na rasteira).
+correção (B1, B11, D1), a mudança de fase por entalpia (B2/B4), a Fase 2 (B8, volume dos nós de fronteira), a Fase 3
+(calor latente da água na rasteira) e a Fase 4 (gelo: heave desligado e B3; C4, volume do nó de cima do solo sob a
+rasteira; coeficiente de troca do `newdrag` com vento fraco).
 A primeira, igual ao Fortran, está no histórico (tag `v0.1-baseline-grayling`; antes da Fase 1,
-`baseline-antes-fase1`; antes da Fase 2, `baseline-antes-fase2`; antes da Fase 3, `baseline-antes-fase3`).
+`baseline-antes-fase1`; antes da Fase 2, `baseline-antes-fase2`; antes da Fase 3, `baseline-antes-fase3`;
+antes da Fase 4, `baseline-antes-fase4`).
 
 Esta é a "resposta certa" para os testes de regressão da FMU. Os CSVs são a saída do FASST
 em Python nos dois casos do pacote `referencia_fortran_grayling` (enviado pela orientadora).
@@ -12,7 +14,7 @@ em Python nos dois casos do pacote `referencia_fortran_grayling` (enviado pela o
 
 | item | valor |
 |---|---|
-| código | `main` após o PR #17 (`cce7635`) + Fase 3 (PR #18) |
+| código | `main` após o PR #18 (`432e8a0`) + Fase 4 (PR #19) |
 | Python | 3.14.10 |
 | NumPy | 2.5.2 |
 | sistema | Windows-10-10.0.19045-SP0 |
@@ -68,14 +70,14 @@ Os valores são os números impressos pelo FASST, sem reformatar.
 
 | arquivo | linhas (sem cabeçalho) | colunas | sha256 |
 |---|---|---|---|
-| `2026-11-12-grayling-A-fst.csv` | 648 | 49 | `7bcec7dc1175e4cbae9848e6dab58e5c8e0b2587de6fa0618cacd0997a2240d8` |
-| `2026-11-12-grayling-A-flx.csv` | 648 | 18 | `5ef8b20943128b5d739ce3b87ad100f8ee6ed775e868e7894bee75cd5d90f790` |
-| `2026-11-12-grayling-A-vgt.csv` | 648 | 22 | `581e5b8e1a55fe0958afc62873370a50403613a46db0c4024425f5dbded241c6` |
-| `2026-11-12-grayling-A-grd.csv` | 7776 | 14 | `46993077379bc0ccbe2b7d78c12dc02f47abbc814870413f4bd479cb17e9c26d` |
-| `2026-11-12-grayling-B-fst.csv` | 648 | 49 | `e3ab861684c988eefc8356d700c1455da8b5e2f518891e4bf4035e5ff14a167f` |
-| `2026-11-12-grayling-B-flx.csv` | 648 | 18 | `86e13cfb4b88782df639425ca2fd0685dae23035e4ceef52029b1ed286162c3f` |
-| `2026-11-12-grayling-B-vgt.csv` | 648 | 22 | `d061489c9214ac92b84ae87bc0189ff685d065b20ddd8fed4f19b250999a71bf` |
-| `2026-11-12-grayling-B-grd.csv` | 7776 | 14 | `61e1a33037a4f21bc39a216fa3b320f8540d6f2805e46eaf2c5921a8d980a6b2` |
+| `2026-11-12-grayling-A-fst.csv` | 648 | 49 | `aa4d18088840f70f648f0a2503eb77d5e29b65cb99b568409e734a486ad328cf` |
+| `2026-11-12-grayling-A-flx.csv` | 648 | 18 | `c0180b5eec8e522474caa3148903186ea9ab5e425492cf6ca8fce9173ca6d0fd` |
+| `2026-11-12-grayling-A-vgt.csv` | 648 | 22 | `3bc2d97625a1f2c3b6b1ade2dd283f6d362e4cc8b26f6943b9bfd0ea52761314` |
+| `2026-11-12-grayling-A-grd.csv` | 7776 | 14 | `39d0375e328e6c54e8ae47494d68afbceda26eb8ed9bc143282533473be0513c` |
+| `2026-11-12-grayling-B-fst.csv` | 648 | 49 | `bb58d10bc9392fbf65ccdb8275de9976aacace48db6fa687fe39bdd93df808c0` |
+| `2026-11-12-grayling-B-flx.csv` | 648 | 18 | `25f6c979b4b8018be7e1e966ef54dc4e626a0e3d1eb31027f05fd2f8c194ad4b` |
+| `2026-11-12-grayling-B-vgt.csv` | 648 | 22 | `93cf3097eae4e26a1b2b098ce0dc5ebbe95dc8376d437cdf85103243dbf6a493` |
+| `2026-11-12-grayling-B-grd.csv` | 7776 | 14 | `eda78d88138d6d032ced56202f19b8739f93c415d74e5293cb90ed2d04eafa1d` |
 
 `fst` = superfície, `flx` = fluxos de energia, `vgt` = vegetação, `grd` = perfil do solo
 (12 nós por hora, chave `N`).
@@ -101,7 +103,7 @@ diferença máxima é 0; as 6 colunas de texto (`FTU`, `USCS`, `FT`) são iguais
 ## Determinismo
 
 Na `v0.1-baseline-grayling` o comando foi rodado duas vezes e os 8 CSVs saíram idênticos byte a byte. Nesta
-versão foi rodado uma vez só.
+versão também: duas gerações, 8 CSVs idênticos.
 
 ## Limite de precisão
 
