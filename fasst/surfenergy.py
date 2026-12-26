@@ -445,7 +445,8 @@ def newdrag(state: FasstState, vflag: int, taf: float, stempt: float, dps: float
                     + (-8.28e-2 * beta + 8.845e-1) * alpha
                     + (1.739e-1 * beta * beta - 9.213e-1 * beta - 1.057e-1)
                 )
-                zeta = ((zeta5 - zeta2) / (rib5 - rib2)) * (rib + rib2) + zeta2
+                # interpolacao de rib2 a rib5: tem de dar zeta5 em rib5 (o original somava rib2; teste 32)
+                zeta = ((zeta5 - zeta2) / (rib5 - rib2)) * (rib - rib2) + zeta2
             elif rib < 0.0 and rib >= -5.0:  # unstable, Li eqn. works
                 zeta = 4.5e-2 * alpha * rib * rib + rib * (
                     (3e-3 * beta + 5.9e-3) * alpha * alpha
@@ -465,7 +466,8 @@ def newdrag(state: FasstState, vflag: int, taf: float, stempt: float, dps: float
             y1 = max(0.0, (1.0 - 1.16e1 * zeta)) ** 5e-1
             psih1 = 2.0 * math.log((1.0 + y1) * 5e-1)
             y2 = max(0.0, (1.0 - 1.16e1 * zeta0)) ** 5e-1
-            psih2 = math.log((1.0 + y2) * 5e-1)
+            # mesma funcao de psih1: sem o fator 2 o denominador passa por zero com vento fraco (teste 32)
+            psih2 = 2.0 * math.log((1.0 + y2) * 5e-1)
 
         elif rib > 0.0:  # stable
             if rib <= 2e-1:  # weakly stable

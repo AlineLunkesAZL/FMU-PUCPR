@@ -34,7 +34,7 @@ Newton (`fasst.new_profile._MAXITER`) em 10, 20 e 50. Os critérios:
   em que ela esfria e para em 0 °C (a água começando a congelar);
 - `theta` fica entre 0 e a porosidade (0,375);
 - com o limite 10, as horas em que o Newton aceitou algum subpasso sem convergir (saída
-  `n_nao_conv` do adaptador e da FMU) são exatamente as medidas: 17/09 2–3 h e 23/09 3 h. Se uma mudança no FASST mudar essa lista, confira e atualize
+  `n_nao_conv` do adaptador e da FMU) são exatamente as medidas: 17/09 2–3 h. Se uma mudança no FASST mudar essa lista, confira e atualize
   `NAO_CONVERGE`.
 
 Com o sinal antigo do calor latente (no código do PR #15), o teste falha: 23/09 ia a −4,19 / −3,24 /
@@ -43,14 +43,14 @@ Com o sinal antigo do calor latente (no código do PR #15), o teste falha: 23/09
 
 ## `testar_solucoes_conhecidas.py`: soluções conhecidas
 
-Trinta casos, cada um com alguns segundos a meio minuto. A docstring do script descreve cada caso e seu limite:
+Trinta e dois casos, cada um com alguns segundos a meio minuto. A docstring do script (casos 1 a 21) e a de cada função (22 a 32) descrevem o caso e seu limite:
 1. degrau de fluxo num meio semi-infinito (erfc);
 2. estado estacionário linear;
 3. avanço da frente de congelamento (Stefan);
 4. resfriamento só por onda longa;
 5. princípio do máximo;
 6. capacidade térmica da folhagem da rasteira (caso B);
-7. volume do nó de cima do solo sob a rasteira (C4, em aberto); 8b. volumes do solo nas fronteiras (B8, corrigido na Fase 2); 8c. água entrando nos nós de fronteira não muda a temperatura de uma coluna isotérmica;
+7. volume do nó de cima do solo sob a rasteira (C4, corrigido na Fase 4); 8b. volumes do solo somam a coluna (B8, corrigido na Fase 2; com rasteira, C4, na Fase 4); 8c. água entrando nos nós de fronteira, com e sem rasteira, não muda a temperatura de uma coluna isotérmica;
 8. subpasso interno dentro do critério de estabilidade do próprio `initprofile`;
 9. evaporação do solo sob a rasteira removendo a água correspondente ao latente;
 10. interceptação da chuva pela rasteira;
@@ -63,21 +63,23 @@ Trinta casos, cada um com alguns segundos a meio minuto. A docstring do script d
 19. resistência estomática da rasteira (caso B) nunca abaixo de rsmin/LAI;
 20 e 21. folha seca com estômatos fechados sem receber calor latente além do orvalho (dossel e rasteira);
 22. convergência da rasteira sem gelo (no máximo 1 % dos subpassos sem convergir);
-23. a entalpia de uma coluna que congela cai o que saiu pelo topo (2 %);
+23. a entalpia de uma coluna que congela cai o que saiu pelo topo (0,2 %);
 24. o congelamento não cria água, com o subpasso de 300 s;
 25. a umidade do ar usada pela rasteira é a do ar (A1);
 26. com orvalho na rasteira, `rpp = 1` (F3);
 27. a coluna com rasteira guarda o fluxo do solo mais o da folha, cada um uma vez;
 28. a onda longa trocada entre folha e solo entra com sinais opostos nos dois;
 29. a folha leve com fluxo linear fica no equilíbrio (sinal do jacobiano do nó de cima);
-30. com vento fraco a folha da rasteira continua trocando (Deardorff).
+30. com vento fraco a folha da rasteira continua trocando (Deardorff);
+31. o solo congelado conduz como no CLM5 (água e gelo no número de Kersten);
+32. com vento fraco e superfície quente, o coeficiente de troca do `newdrag` não zera, não dispara e é contínuo em Rib = −5.
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
-fluxo do fundo, para isolar a condução. Os casos 6, 7, 9, 10, 13, 15 a 18, 20 e 23 são FALHAS
+fluxo do fundo, para isolar a condução. Os casos 6, 9, 10, 13, 15 a 18 e 20 são FALHAS
 ESPERADAS: documentam erros do código atual, achados nas Etapas 2 a 7 do pente fino. O script
 sai com 0 enquanto eles falham, e com 1 se um deles passar, para que a marcação seja retirada junto com a correção.
 Os casos 1, 3, 4, 5 e 8 passam desde as correções da Fase 1 e da mudança de fase por entalpia, e
-os casos 11, 12 e 14 desde as correções do dossel da Etapa 6.
+os casos 11, 12 e 14 desde as correções do dossel da Etapa 6. Os casos 7, 23, 31 e 32 passam desde a Fase 4, e o 8b e o 8c, com rasteira, também.
 `--sinal-antigo` roda o caso 3 com o calor latente ao contrário na mudança de fase (congelar esfria o
 nó) e sai com 0 se o caso falhar, como deve.
 
@@ -95,7 +97,7 @@ gravada. Também confere a data (`Year`, `JD`, `Hr`, `M`) de cada linha.
 
 `FasstAdaptador.passo` (`fasst_adaptador.py`) recebe só as entradas da FMU, em SI, e
 calcula a data e o ângulo zenital por conta própria. Também compara na precisão impressa: a
-maior diferença nas 648 h é 0,004997 em `Grtemp` (baseline com 2 casas), apesar de o zênite
+maior diferença nas 648 h é 0,004998 em `Grtemp` (baseline com 2 casas), apesar de o zênite
 do `sol_zen` diferir até 0,72° do `.met`.
 
 | saída do adaptador | coluna da baseline | casos |

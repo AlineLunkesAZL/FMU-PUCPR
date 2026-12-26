@@ -33,9 +33,13 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    FALHA ESPERADA: guarda 1,2·10⁶ J/m²K, como uma laje de água de ~30 cm. É a causa do atraso
    de ~4 h da folhagem (Etapa 3 do pente fino).
 7. Volume do nó de cima do solo sob a rasteira. O Δz do nó deve ser a metade da distância ao nó
-   de baixo (0,0075 m). FALHA ESPERADA: new_profile.py:1428-1431 usa metade da distância entre
-   os vizinhos, e a metade de baixo da folhagem entra como solo (0,24 m). É a causa do atraso de
-   ~4 h da superfície do solo (Etapa 3).
+   de baixo (0,0075 m). O new_profile usava metade da distância entre os vizinhos, e a metade de
+   baixo da folhagem entrava como solo (0,24 m), o que atrasava a superfície do solo (Etapa 3).
+   Passa desde a Fase 4 (C4).
+   8b. Os volumes térmicos do solo, do fundo ao topo, somam a altura da coluna. O fundo foi
+   corrigido na Fase 2 (B8); a soma com rasteira fecha desde a Fase 4 (C4).
+   8c. Água que entra num nó de fronteira de uma coluna isotérmica não muda a temperatura dele, com
+   e sem rasteira. Passa sem rasteira desde a Fase 2 (B8) e com rasteira desde a Fase 4 (C4).
 
 8. Subpasso interno do caso B. O initprofile calcula o critério de estabilidade de cada nó,
    0,45·Δz²·ρc/k, e o subpasso deve ficar abaixo do menor deles. Passa desde a
@@ -73,9 +77,9 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    16. a mista com fração de alta 0 deve ser igual à rasteira;
    17. a mista com fração de alta 1 é comparada com a alta também com fração 1: numa mistura de
        áreas seriam iguais; na montagem empilhada, a diferença é a rasteira sob o dossel.
-   FALHAS ESPERADAS: 6,9, 12,8 e 9,0 K (3,6, 6,5 e 9,5 K antes das correções de G, do teto e de
-   Sij). Com LAI ou fração 0 o dossel continua ligado: perde o calor sensível e o latente, que
-   escalam com eles, mas continua irradiando e esfria sem limite (Etapa 6).
+   FALHAS ESPERADAS: 7,3, 16,7 e 8,5 K (medido na Fase 4). Com LAI ou fração 0
+   o dossel continua ligado: perde o calor sensível e o latente, que escalam com eles, mas continua
+   irradiando e esfria sem limite (Etapa 6).
 
 18. Camada-limite das folhas do dossel. canopy_moist (module_canopy.py:1395) usa
    cf = 1 + 0,3/U, sem o 0,01 do coeficiente de Deardorff (1978), Cf = 0,01·(1 + 0,3/U), que
@@ -83,11 +87,10 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    ESPERADA: fica entre 0,25 e 3 s/m, e o coeficiente de calor sensível da folhagem chega a
    ~3000 W/m²K (Etapa 7 do pente fino).
 19. Estômatos da rasteira (caso B). A resistência estomática não pode ficar abaixo de
-   rsmin/LAI. FALHA ESPERADA: module_lowveg.py:287-296 compara a umidade das raízes, ponderada
-   por rk, com a soma do ponto de murcha e da capacidade de campo de todos os nós, sem peso; f2
-   fica 0, e com f2 = 0 o código deixa a resistência em 0 (estômatos abertos ao máximo), onde
-   o IFS a leva ao infinito. Fica 0 nas 24 h. O dossel usa a mesma conta
-   (module_canopy.py:1350-1366). Muda o caso B: precisa de decisão do grupo (Etapa 7).
+   rsmin/LAI. O lowveg_met comparava a umidade das raízes, ponderada por rk, com a soma do ponto
+   de murcha e da capacidade de campo de todos os nós, sem peso; f2 ficava 0, e com f2 = 0 a
+   resistência ficava em 0 (estômatos abertos ao máximo), onde o IFS a leva ao infinito (Etapa 7).
+   Passa desde a Fase 3. O dossel ainda usa a conta antiga (canopy_moist em module_canopy.py).
 20. Folha seca do dossel com estômatos fechados. Sem orvalho possível (folha mais quente que
    o ar), ela não pode receber calor latente. FALHA ESPERADA: canopy_moist calcula o fluxo como
    (q_af − rpp·q_sat) (module_canopy.py:1453); com rpp = 0 sobra q_af, e a folha recebe
@@ -96,8 +99,10 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    fluxo rpp·(q_af − q_sat), a forma de Deardorff; com ela, passa (Etapa 7).
 21. Folha da rasteira com estômatos fechados (caso B). O mesmo que o caso 20, no sflux da
    folha (sflux.py:487, lh·(q_af − r1·q_sat) com r1 = rpp): o latente recebido não pode passar
-   do que o orvalho permite, lh·(q_af − q_sat). FALHA ESPERADA: passa em 94 W/m² nas primeiras
-   36 h. Muda o caso B: precisa de decisão do grupo (Etapa 7).
+   do que o orvalho permite, lh·(q_af − q_sat). Passava em 94 W/m² nas primeiras 36 h (Etapa 7).
+   Passa desde a Fase 3.
+22 a 32. Convergência, congelamento, rasteira e troca com vento fraco: a lista está em
+   tests/README.md, e o critério de cada um, na docstring da função.
 
 Uma FALHA ESPERADA documenta um erro do código atual sem deixar o CI vermelho. Se o teste
 passar a valer (alguém corrigiu o erro), o script acusa, para que a marcação seja retirada.
@@ -119,7 +124,9 @@ from comparar_baseline_grayling import MET, ler_met, parametros, registro  # noq
 import fasst.fasst_main as fm  # noqa: E402
 import fasst.new_profile as npm  # noqa: E402
 import fasst.soil_tmp as stm  # noqa: E402
+from fasst.surfenergy import newdrag  # noqa: E402
 from fasst.constants import LHFUS, TREF  # noqa: E402
+from fasst.functions import Phase, thconds  # noqa: E402
 from fasst.fasst_step import FasstStep, LowVegetation  # noqa: E402
 
 SIGMA = 5.67e-8
@@ -175,7 +182,7 @@ def prof(st, i):
 
 
 def entalpia(st):
-    """Entalpia da coluna com os volumes que o soil_tmp usa: delzs, e meio espaçamento no fundo e no topo (B8; vale para solo exposto)."""
+    """Entalpia da coluna com os volumes que o soil_tmp usa: delzs, e meio espaçamento no fundo e no topo (B8, C4)."""
     n = st.nnodes
     dz = [float(st.delzs[i]) for i in range(1, n)] + [0.5 * float(st.nz[n] - st.nz[n - 1])]
     dz[0] *= 0.5
@@ -361,9 +368,8 @@ def teste_volume_no_superficie():
 
 
 def teste_volumes_do_fundo():
-    """B8: fundo e topo do solo sao fronteiras. Com solo nu (caso A) os volumes dos nos 1 a nnodes somam a
-    coluna. Com rasteira (caso B) so o fundo: os nos 1 a nnodes-1 vao ate o meio do ultimo intervalo; o no
-    de cima ainda leva metade da folhagem (C4, teste 7)."""
+    """B8: fundo e topo do solo sao fronteiras; a soma dos volumes dos nos 1 a nnodes tem de dar a
+    profundidade da coluna, com solo nu (caso A, o no de cima e o ntemp) e com rasteira (caso B)."""
     met = ler_met(MET)
     original = fm.soil_tmp
     ok, partes = True, []
@@ -379,18 +385,22 @@ def teste_volumes_do_fundo():
             m = FasstStep(parametros(caso), registro(met[0]))
             m.step(None)
         zt, delzt, n = visto["zt"], visto["delzt"], visto["n"]
-        if caso == "A":
-            soma, coluna = sum(delzt[1:n + 1]), zt[n] - zt[1]
-        else:
-            soma, coluna = sum(delzt[1:n]), 0.5 * (zt[n] + zt[n - 1]) - zt[1]
+        soma, coluna = sum(delzt[1:n + 1]), zt[n] - zt[1]
         ok = ok and abs(soma - coluna) <= 1e-6
         partes.append(f"caso {caso}: volumes {soma:.4f} m, coluna {coluna:.4f} m")
     return ok, "; ".join(partes)
 
 
 def teste_agua_nas_fronteiras():
-    """B8: com a coluna toda a mesma temperatura, a água que entra num nó de fronteira (fundo e topo do solo
-    nu) não pode mudar a temperatura dele: o fluxo e o armazenamento de calor têm de usar o mesmo volume."""
+    """B8: com a coluna toda a mesma temperatura, a água que entra num nó de fronteira do solo (fundo e topo, com
+    e sem rasteira) não pode mudar a temperatura dele: o fluxo e o armazenamento de calor têm de usar o mesmo volume."""
+    resultados = [_agua_nas_fronteiras(caso) for caso in "AB"]
+    return all(ok for ok, _ in resultados), (
+        "água entrando (+0,0005 m3/m3) em coluna isotérmica muda o nó em " + "; ".join(txt for _, txt in resultados)
+        + " (limite 0,003 K; acima de 0,0005 m3/m3 o limitador de 0,25 K esconde o erro)")
+
+
+def _agua_nas_fronteiras(caso):
     guardado = []
     original = fm.soil_tmp
 
@@ -400,7 +410,7 @@ def teste_agua_nas_fronteiras():
         return original(st, *a)
 
     with trocar(soil_tmp=sonda):
-        FasstStep(parametros("A"), registro(ler_met(MET)[0])).step(None)
+        FasstStep(parametros(caso), registro(ler_met(MET)[0])).step(None)
 
     def rodar(no, dtheta):
         st, a = copy.deepcopy(guardado[0])
@@ -433,7 +443,7 @@ def teste_agua_nas_fronteiras():
         dt = rodar(no, 0.0005) - rodar(no, 0.0)
         ok = ok and abs(dt) <= 0.003
         partes.append(f"{nome}: {dt:+.3f} K")
-    return ok, "água entrando (+0,0005 m3/m3) em coluna isotérmica muda o nó em " + ", ".join(partes) + " (limite 0,003 K; acima de 0,0005 m3/m3 o limitador de 0,25 K esconde o erro)"
+    return ok, f"caso {caso}, " + ", ".join(partes)
 
 
 def teste_subpasso_estavel():
@@ -699,8 +709,8 @@ def teste_entalpia_congelamento():
         st = m.state
         razao = (entalpia(st) - H0) / (Q * 3600.0 * 47)
         gelo = sum(1 for i in range(1, st.nnodes + 1) if st.ice[i] > 1e-6)
-    ok = abs(razao - 1.0) <= 0.02 and gelo > 0       # hoje 1,027 (era 3,78): causa da sobra nao confirmada
-    return ok, f"47 h: ΔH/∫q = {razao:.3f} (limite 1 ± 0,02); {gelo} nós com gelo"
+    ok = abs(razao - 1.0) <= 0.002 and gelo > 0      # era 3,78, depois 1,026 (heave esticava as camadas)
+    return ok, f"47 h: ΔH/∫q = {razao:.3f} (limite 1 ± 0,002); {gelo} nós com gelo"
 
 
 def teste_agua_no_congelamento():
@@ -883,11 +893,59 @@ def teste_ar_calmo_rasteira():
                 f"cf·uaf difere de Deardorff em até {erro:.2e} m/s (limite 1e-6); rpp mínimo {rpp:.3g} (tem de ser > 0)")
 
 
+def teste_condutividade_congelado():
+    """B3: solo congelado segue Johansen/CLM5 (eqs. 2.6.78 e 2.6.83): Ke = Sr com água + gelo, e os poros do
+    ksat divididos entre líquido e gelo. Comparado com o nó saturado sem gelo, sem depender dos sólidos."""
+    m = modelo([(0.0, 1.0), (2.0, 1.0)], 0.3, 1.0)
+    st = m.state
+    i, zeros = st.nnodes - 1, [0.0] * len(st.stt)
+    n, seco = float(st.nsoilp[i][2]), float(st.nsoilp[i][6])
+
+    def k(liq, gelo, t):
+        st.soil_moist[i], st.ice[i], st.stt[i], st.wvc[i] = liq, gelo, t, 0.0
+        fm.th_param(st, i, 0.0, 0.0, zeros, zeros)
+        return float(st.grthcond[i])
+
+    agua = k(n, 0.0, TREF + 1e-3)
+    cheio = k(0.0, n, TREF - 1e-3)
+    meio = k(0.0, 0.5 * n, TREF - 1e-3)
+    misto = k(0.5 * n, 0.5 * n, TREF)
+    razao = float(thconds(TREF, Phase.ICE)) / float(thconds(TREF, Phase.WATER))
+    pior = max(abs(cheio / (agua * razao ** n) - 1.0), abs(meio / (0.5 * (seco + cheio)) - 1.0),
+               abs(misto / (agua * razao ** (0.5 * n)) - 1.0))
+    return pior <= 1e-2, (f"k seco {seco:.2f}, saturado líquido {agua:.2f}, saturado gelado {cheio:.2f}, meio gelado "
+                          f"{meio:.2f} W/mK; maior desvio do CLM5 {pior:.3f} (limite 0,01)")
+
+
+def teste_troca_vento_fraco():
+    """newdrag com a superfície mais quente que o ar (instável). O denominador ln(z/z0h) − ψh(ζ) + ψh(ζ0) é uma
+    integral de z0h a z, sempre positiva: o coeficiente não pode zerar nem disparar com vento fraco. E a passagem
+    por Rib = −5, onde a fórmula muda, tem de ser contínua."""
+    ta, z = 278.0, 2.0
+
+    def cd(u, ts):
+        st = types.SimpleNamespace(iheightn=z, hm=0.0, uaf=u, rough=0.01, z0l=0.02)
+        return newdrag(st, 1, ta, ts, 2.27e-5)
+
+    ventos = [0.05 + 0.005 * i for i in range(1, 90)]
+    cs = [(cd(u, ta + dt), u) for u in ventos for dt in range(1, 31)]
+    menor, maior = min(c for c, _ in cs), max(c * u for c, u in cs)
+
+    def em_rib(rib, u=0.3):
+        r = rib * u * u / (2.0 * 9.81 * z)
+        return cd(u, ta * (1.0 - r) / (1.0 + r))
+
+    salto = abs(em_rib(-5.01) / em_rib(-4.99) - 1.0)
+    return menor > 0.0 and maior <= 0.05 and salto <= 0.01, (
+        f"superfície 1 a 30 K mais quente, vento 0,055 a 0,5 m/s: menor CD {menor:.3g} (> 0), maior CD·u {maior:.3g} m/s "
+        f"(limite 0,05, uns 60 W/m²K); salto em Rib = −5: {100 * salto:.1f} % (limite 1 %)")
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
           ("6 capacidade da folhagem", teste_capacidade_folhagem, False),
-          ("7 volume do nó de superfície", teste_volume_no_superficie, False),
+          ("7 volume do nó de superfície", teste_volume_no_superficie, True),
           ("8b volumes do fundo", teste_volumes_do_fundo, True),
           ("8c água nas fronteiras", teste_agua_nas_fronteiras, True),
           ("8 subpasso estável", teste_subpasso_estavel, True),
@@ -905,14 +963,16 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("20 folha fechada do dossel", teste_folha_fechada_dossel, False),
           ("21 folha fechada da rasteira", teste_folha_fechada_rasteira, True),
           ("22 convergência da rasteira sem gelo", teste_convergencia_rasteira, True),
-          ("23 entalpia no congelamento", teste_entalpia_congelamento, False),
+          ("23 entalpia no congelamento", teste_entalpia_congelamento, True),
           ("24 água no congelamento", teste_agua_no_congelamento, True),
           ("25 umidade do ar na rasteira", teste_umidade_do_ar_rasteira, True),
           ("26 orvalho na rasteira", teste_orvalho_rasteira, True),
           ("27 energia da coluna com rasteira", teste_energia_coluna_rasteira, True),
           ("28 onda longa folha-solo", teste_onda_longa_folha_solo, True),
           ("29 jacobiano da folha leve", teste_jacobiano_folha_leve, True),
-          ("30 ar calmo na rasteira", teste_ar_calmo_rasteira, True)]
+          ("30 ar calmo na rasteira", teste_ar_calmo_rasteira, True),
+          ("31 condutividade do solo congelado", teste_condutividade_congelado, True),
+          ("32 troca com vento fraco", teste_troca_vento_fraco, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
