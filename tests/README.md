@@ -34,7 +34,7 @@ Newton (`fasst.new_profile._MAXITER`) em 10, 20 e 50. Os critérios:
   em que ela esfria e para em 0 °C (a água começando a congelar);
 - `theta` fica entre 0 e a porosidade (0,375);
 - com o limite 10, as horas em que o Newton aceitou algum subpasso sem convergir (saída
-  `n_nao_conv` do adaptador e da FMU) são exatamente as medidas: 17/09 2–3 h e 23/09 3 h. Se uma mudança no FASST mudar essa lista, confira e atualize
+  `n_nao_conv` do adaptador e da FMU) são exatamente as medidas: 17/09 2–3 h. Se uma mudança no FASST mudar essa lista, confira e atualize
   `NAO_CONVERGE`.
 
 Com o sinal antigo do calor latente (no código do PR #15), o teste falha: 23/09 ia a −4,19 / −3,24 /
