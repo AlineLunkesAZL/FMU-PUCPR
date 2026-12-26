@@ -119,6 +119,7 @@ from comparar_baseline_grayling import MET, ler_met, parametros, registro  # noq
 import fasst.fasst_main as fm  # noqa: E402
 import fasst.new_profile as npm  # noqa: E402
 import fasst.soil_tmp as stm  # noqa: E402
+from fasst.surfenergy import newdrag  # noqa: E402
 from fasst.constants import LHFUS, TREF  # noqa: E402
 from fasst.functions import Phase, thconds  # noqa: E402
 from fasst.fasst_step import FasstStep, LowVegetation  # noqa: E402
@@ -911,6 +912,30 @@ def teste_condutividade_congelado():
                           f"{meio:.2f} W/mK; maior desvio do CLM5 {pior:.3f} (limite 0,01)")
 
 
+def teste_troca_vento_fraco():
+    """newdrag com a superfície mais quente que o ar (instável). O denominador ln(z/z0h) − ψh(ζ) + ψh(ζ0) é uma
+    integral de z0h a z, sempre positiva: o coeficiente não pode zerar nem disparar com vento fraco. E a passagem
+    por Rib = −5, onde a fórmula muda, tem de ser contínua."""
+    ta, z = 278.0, 2.0
+
+    def cd(u, ts):
+        st = types.SimpleNamespace(iheightn=z, hm=0.0, uaf=u, rough=0.01, z0l=0.02)
+        return newdrag(st, 1, ta, ts, 2.27e-5)
+
+    ventos = [0.05 + 0.005 * i for i in range(1, 90)]
+    cs = [(cd(u, ta + dt), u) for u in ventos for dt in range(1, 31)]
+    menor, maior = min(c for c, _ in cs), max(c * u for c, u in cs)
+
+    def em_rib(rib, u=0.3):
+        r = rib * u * u / (2.0 * 9.81 * z)
+        return cd(u, ta * (1.0 - r) / (1.0 + r))
+
+    salto = abs(em_rib(-5.01) / em_rib(-4.99) - 1.0)
+    return menor > 0.0 and maior <= 0.05 and salto <= 0.01, (
+        f"superfície 1 a 30 K mais quente, vento 0,055 a 0,5 m/s: menor CD {menor:.3g} (> 0), maior CD·u {maior:.3g} m/s "
+        f"(limite 0,05, uns 60 W/m²K); salto em Rib = −5: {100 * salto:.1f} % (limite 1 %)")
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
@@ -941,7 +966,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("28 onda longa folha-solo", teste_onda_longa_folha_solo, True),
           ("29 jacobiano da folha leve", teste_jacobiano_folha_leve, True),
           ("30 ar calmo na rasteira", teste_ar_calmo_rasteira, True),
-          ("31 condutividade do solo congelado", teste_condutividade_congelado, True)]
+          ("31 condutividade do solo congelado", teste_condutividade_congelado, True),
+          ("32 troca com vento fraco", teste_troca_vento_fraco, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
