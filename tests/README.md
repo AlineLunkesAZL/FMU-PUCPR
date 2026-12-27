@@ -82,7 +82,7 @@ fluxo do fundo, para isolar a condução. Os casos 6, 9, 10, 13, 15 a 18 e 20 s�
 ESPERADAS: documentam erros do código atual, achados nas Etapas 2 a 7 do pente fino. O script
 sai com 0 enquanto eles falham, e com 1 se um deles passar, para que a marcação seja retirada junto com a correção.
 Os casos 1, 3, 4, 5 e 8 passam desde as correções da Fase 1 e da mudança de fase por entalpia, e
-os casos 11, 12 e 14 desde as correções do dossel da Etapa 6. Os casos 7, 23, 31 e 32 passam desde a Fase 4, e o 8b e o 8c, com rasteira, também.
+os casos 11, 12 e 14 desde as correções do dossel da Etapa 6. Os casos 7, 23, 31 e 32 passam desde a Fase 4, e o 8b e o 8c, com rasteira, também. Os casos 33 a 36 passam desde a D4.
 `--sinal-antigo` roda o caso 3 com o calor latente ao contrário na mudança de fase (congelar esfria o
 nó) e sai com 0 se o caso falhar, como deve.
 
