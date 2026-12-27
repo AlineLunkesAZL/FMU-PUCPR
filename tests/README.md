@@ -69,13 +69,13 @@ Trinta e seis casos, cada um com alguns segundos a meio minuto. A docstring do s
 27. a coluna com rasteira guarda o fluxo do solo mais o da folha, cada um uma vez;
 28. a onda longa trocada entre folha e solo entra com sinais opostos nos dois;
 29. a folha leve com fluxo linear fica no equilíbrio (sinal do jacobiano do nó de cima);
-30. com vento fraco a folha da rasteira continua trocando (Deardorff);
+30. com vento fraco sob folhagem fechada (Waf < 0,2 m/s) a folha da rasteira continua trocando (Deardorff);
 31. o solo congelado conduz como no CLM5 (água e gelo no número de Kersten);
 32. com vento fraco e superfície quente, o coeficiente de troca do `newdrag` não zera, não dispara e é contínuo em Rib = −5;
 33. coeficiente de troca da folha da rasteira sem sigma_f (TR-04-25, eq. 10);
 34. resistência estomática da rasteira sem o déficit de vapor (TR-04-25, Tabela 2: gD = 0);
 35. vento de no mínimo 2 m/s acima da folhagem (TR-04-25, eq. 11);
-36. 2 W/m²K de troca sem vento na folha e no solo sob ela (TR-04-25, eqs. 7 e 32).
+36. 2 W/m²K de troca sem vento, somados, na folha e no solo sob ela (TR-04-25, eqs. 7 e 32).
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
 fluxo do fundo, para isolar a condução. Os casos 6, 9, 10, 13, 15 a 18 e 20 são FALHAS
