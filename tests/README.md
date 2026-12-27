@@ -3,11 +3,10 @@
 Todos rodam da raiz do repositório, com os casos A (solo nu) e B (grama) do Grayling, nas
 648 h da baseline (`reference/`, a saída do `fasst_driver.main`: o FASST inteiro).
 
-A comparação com a baseline vai só até a primeira hora com gelo no `.grd` dela
-(`antes_do_gelo`). O calor latente de congelamento tem o sinal corrigido em
-`fasst/soil_tmp.py` (o Fortran tinha o sinal de quem esfria, e o Newton não convergia ao
-congelar), então daí em diante o FASST-Python difere do Fortran de propósito. Caso A: sem gelo,
-as 648 h. Caso B: desde a Fase 3 a baseline não tem gelo, e a comparação também vai às 648 h.
+A comparação vai às 648 h nos dois casos, com ou sem gelo: a baseline é a saída do próprio
+FASST-Python. Enquanto ela era a do Fortran, a comparação parava na primeira hora com gelo, porque
+o calor latente de congelamento tem o sinal corrigido em `fasst/soil_tmp.py` (o Fortran tinha o
+sinal de quem esfria, e o Newton não convergia ao congelar).
 
 ```
 python -B tests/comparar_baseline_grayling.py --controle   # comparador: baseline x baseline
