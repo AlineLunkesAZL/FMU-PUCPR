@@ -883,6 +883,49 @@ def teste_onda_longa_dossel():
                 + f" (limites 0,05 K e 1 W/m²); sem folhas, sob céu frio, o solo recebe {sobra:+.1f} W/m² além do céu (limite 1)")
 
 
+def teste_fracao_do_dossel():
+    """TR-04-25, eq. 2: sigma_c = max − (1 − F)·(max − min), F = 1 − 0,0016·(298 − Tg)². Tipo 3: 80 e 70 %."""
+    erros = []
+    for tg in (2.0, 15.0, 24.85):
+        _, _, st = _dossel_na_hora({}, forcante(0, tg), tg)
+        F = 1.0 - 1.6e-3 * (298.0 - TREF - tg) ** 2
+        erros.append((tg, float(st.sigfh), 0.80 - (1.0 - F) * 0.10))
+    return all(abs(a - b) <= 0.002 for _, a, b in erros), "fração do dossel (eq. 2 do TR-04-25): " + "; ".join(
+        f"solo a {tg:g} °C {a:.3f}, esperado {b:.3f}" for tg, a, b in erros) + " (limite 0,002)"
+
+
+def teste_densidade_do_dossel():
+    """HighVegetation sem `density`: a fração ficava 0 e o dossel era desligado sem aviso."""
+    from fasst.fasst_step import HighVegetation
+    p = parametros("B")
+    p.high_veg = HighVegetation(3)
+    try:
+        FasstStep(p, forcante(0, 10.0))
+    except ValueError as e:
+        return "density" in str(e), f"HighVegetation(3) sem density: ValueError ({e})"
+    return False, "HighVegetation(3) sem density: aceito em silêncio, com o dossel desligado"
+
+
+def teste_newton_do_dossel():
+    """Dia quente, calmo e seco (35 °C, 900 W/m²), em que o Newton anda devagar no fim: a solução não pode ser trocada pela
+    temperatura do ar por falta de iterações."""
+    f = forcante(0, 35.0, ws=0.1, rh=10.0, eps_ceu=0.7)
+    f.update(TSOL=900.0, DIR=720.0, DIF=180.0, ZEN=30.0)
+    saida, cm0 = [], fm.canopy_met
+
+    def cm(state, canopy, *a):
+        cm0(state, canopy, *a)
+        saida.append(len(canopy.nao_convergidos))
+
+    fm.canopy_met = cm
+    try:
+        x, _, _ = _dossel_na_hora({5: 6.0, 6: 6.0}, f, 35.0)
+    finally:
+        fm.canopy_met = cm0
+    return saida == [0], (f"alta a 35 °C, 900 W/m² e 0,1 m/s: {saida[0]} passo sem convergir (esperado 0), camadas a "
+                          + ", ".join(f"{v:.1f}" for v in x) + " °C")
+
+
 def teste_folha_fechada_dossel():
     # Folha mais quente que o ar (que não passa da saturação) não recebe orvalho, com os estômatos abertos ou fechados.
     le = [float(r[5][i]) * 2.45e6 for x, tai, r in _alta_sondada(56) for i in (1, 2, 3)
@@ -1536,7 +1579,10 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("47 chuva abaixo da condutividade saturada", teste_chuva_abaixo_de_ks, True),
           ("48 camadas em série", teste_camadas_em_serie, True),
           ("49 estômatos do dossel", teste_estomatos_dossel, True),
-          ("50 onda longa do dossel", teste_onda_longa_dossel, True)]
+          ("50 onda longa do dossel", teste_onda_longa_dossel, True),
+          ("51 fração do dossel", teste_fracao_do_dossel, True),
+          ("52 dossel sem densidade", teste_densidade_do_dossel, True),
+          ("53 Newton do dossel", teste_newton_do_dossel, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

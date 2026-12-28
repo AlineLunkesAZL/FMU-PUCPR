@@ -133,7 +133,7 @@ _log = logging.getLogger("fasst")
 MAX_THETAR = 30   # parameter local de canopy_met
 N_THETAR = 9
 N_THETAK = 9
-MAX_ITER = 10
+MAX_ITER = 50     # 10 no Fortran: com calor e sem vento a cauda é lenta, e a solução era trocada pela temperatura do ar
 TOL = 1e-2
 
 
@@ -1677,13 +1677,11 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
     snow = 0.0
     temp = 0.0
     tot_ep = 0.0
-    dtop = 0.0
     aground = 0.0
     zdc = 0.0
     zo = 0.0
     bgr = 0.0
     sumdx = 0.0
-    tsign = 0.0
     ii = 0
     j = 0
 
@@ -1792,12 +1790,9 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
     laim = _anint(laim, 20)
 
     # sigfh: Ramirez e Senarath (2000), J. Climate, 13(22), p.4050-
-    sigfh = state.veg_prp[state.vegh_type, 2] - (1.0 - ftg) * (state.veg_prp[state.vegh_type, 2] - state.veg_prp[state.vegh_type, 3])
-    if sigfh < state.veg_prp[state.vegh_type, 2]:
-        sigfh = state.veg_prp[state.vegh_type, 2]
-    if sigfh > state.veg_prp[state.vegh_type, 3]:
-        sigfh = state.veg_prp[state.vegh_type, 3]
-    sigfh = sigfh * 1e-2
+    # TR-04-25, eq. 2: entre o mínimo (coluna 3) e o máximo (coluna 2). O Fortran trocava as duas travas e dava sempre o mínimo.
+    cmax, cmin = state.veg_prp[state.vegh_type, 2], state.veg_prp[state.vegh_type, 3]
+    sigfh = max(cmin, min(cmax, cmax - (1.0 - ftg) * (cmax - cmin))) * 1e-2
     if season == state.iseason and abs(state.isigfh - SPFLAG) > EPS:
         sigfh = state.isigfh
     if abs(state.isigfh - SPFLAG) > EPS and (sigfh > state.isigfh and state.iseason >= season):
@@ -1884,11 +1879,7 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
             dx = solve(ncsnow, fx, dfx)
 
             sumdx = 0.0
-            dtop = 2.5
             for i in range(1, ncsnow + 1):
-                tsign = 0.0
-                if abs(dx[i]) > EPS:
-                    tsign = _anint(abs(dx[i]) / dx[i])
                 x[i] = x[i] + dx[i]                                          # C
                 x[i] = _anint(x[i], 15)
 
@@ -1898,7 +1889,7 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
             if iterations >= MAX_ITER:
                 break
 
-        if iterations >= MAX_ITER:
+        if abs(sumdx) > TOL:
             m = state.met[state.iw]
             reg = (int(m[MetCol.YEAR]), int(m[MetCol.DOY]), int(m[MetCol.HR]), float(sumdx))
             canopy.nao_convergidos.append(reg)
