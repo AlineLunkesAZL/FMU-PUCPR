@@ -1391,8 +1391,8 @@ def teste_teto_das_raizes():
 
 
 def teste_chuva_abaixo_de_ks():
-    """Chuva constante mais fraca que a condutividade saturada infiltra toda, por mais seco que esteja o solo embaixo (Rubin,
-    1966): 6 h de 9 mm/h na areia (SP) a 15 °C, onde K saturada = 11,8 · (0,539 + 0,021 · 15) = 10,07 mm/h."""
+    """Chuva constante mais fraca que a condutividade saturada infiltra toda, por mais seco que esteja o solo embaixo (Rubin e Steinhardt,
+    1963): 6 h de 9 mm/h na areia (SP) a 15 °C, onde K saturada = 11,8 · (0,539 + 0,021 · 15) = 10,07 mm/h."""
     h, m = _solo_nu_sintetico(8, [(0.0, 15.0), (2.0, 15.0)], lambda k: 15.0, lambda k: 9.0 if 2 <= k < 8 else 0.0)
     escoa, poca, nc = m.fm.profile.escoamento * 1e3, float(m.state.hpond) * 1e3, len(m.fm.profile.nao_convergidos)
     erro = h[-1][1]
