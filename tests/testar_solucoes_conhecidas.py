@@ -60,9 +60,9 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    absorvido pelas folhas ou pelo solo. A matriz Sij sai de fmatrix como [fonte, destino], e
    radiosity, feval e output a leem como [destino, fonte]: o dossel absorvia 1,5 vez o que o céu
    manda (Etapa 6). Corrigido (Sij transposta em smatrix): passa.
-13. Ar dentro do dossel. canopy_met (module_canopy.py:1866) faz tai = ta[°C]·fator do perfil,
-   e o desvio em relação ao ar acima depende da origem da escala. FALHA ESPERADA: com o ar a
-   0 °C o desvio é 0; a 20 °C, de dia, é de −2,1 K (Etapa 6).
+13. Ar dentro do dossel. canopy_met fazia tai = ta[°C]·fator do perfil, e o desvio em relação ao
+   ar acima dependia da origem da escala: 0 com o ar a 0 °C, −2,1 K a 20 °C, de dia (Etapa 6).
+   Passa desde a Fase 5: o ar de cada camada parte do ar acima do dossel (Deardorff).
 14. Transmissão difusa do dossel. Sem colisão, a transmissão difusa de um dossel de folhas
    esféricas é a de Beer-Lambert, 2∫exp(−G·ΣΩ(LAI+SAI)/μ)·μ dμ, com G = 0,5. O modelo dava 4 vezes
    mais (0,32 contra 0,076), pelo caso 11 e pelo teto t1 <= 1 da espessura óptica de cada camada
@@ -475,13 +475,15 @@ def teste_conservacao_radiacao_dossel():
 
 
 def teste_ar_no_dossel():
-    import fasst.module_canopy as mc
-    import numpy as np
-    _, _, f = mc.windprofile(3, 10.0, 500.0, 0.7, np.array([0.0, 3.0, 3.0, 3.0]))
-    a0, a20 = 0.0 * f[3] - 0.0, 20.0 * f[3] - 20.0               # canopy_met: tai = ta[°C]·fator
-    ok = bool(abs(a20 - a0) <= 0.1)
-    return ok, (f"ar na camada de baixo menos o ar acima, de dia: {a0:+.2f} K com o ar a 0 °C e {a20:+.2f} K a "
-                f"20 °C (fator {f[3]:.3f} sobre a temperatura em °C)")
+    """O ar que o dossel entrega ao solo, medido em canopy_met, não pode depender da origem da escala de temperatura."""
+    desvio = []
+    for ta in (0.0, 20.0):
+        f = forcante(0, ta)
+        f.update(TSOL=500.0, DIR=400.0, DIF=100.0, ZEN=45.0)
+        desvio.append(_dossel_na_hora({}, f, ta)[1][4] - TREF - ta)
+    a0, a20 = desvio
+    return abs(a20 - a0) <= 0.1, (f"ar na camada de baixo menos o ar acima, de dia: {a0:+.2f} K com o ar a 0 °C e {a20:+.2f} K a "
+                                  "20 °C (limite 0,1 K de diferença)")
 
 
 def teste_beer_lambert_difusa():
@@ -838,13 +840,13 @@ def teste_estomatos_dossel():
         "murcha (limite 100 vezes a do saturado)")
 
 
-def _dossel_na_hora(tabela, registro_met, t_solo, camadas=None):
+def _dossel_na_hora(tabela, registro_met, t_solo, camadas=None, altura=999.0):
     """Uma chamada de canopy_met na alta: temperatura das camadas (°C), dmet1 do registro (o que chega ao solo) e o estado."""
     import fasst.initsurface as ins
     from fasst.fasst_step import CanopyLayer, HighVegetation
     p = parametros("B")
     p.low_veg = LowVegetation(0)
-    p.high_veg = HighVegetation(3, canopy_height_m=999.0, density=999.0, layers=camadas or [CanopyLayer() for _ in range(3)])
+    p.high_veg = HighVegetation(3, canopy_height_m=altura, density=999.0, layers=camadas or [CanopyLayer() for _ in range(3)])
     p.initial_temperatures = [(0.0, t_solo), (2.0, t_solo)]
     vp0, cm0, saida = ins.veg_proph, fm.canopy_met, []
 
@@ -904,6 +906,40 @@ def teste_densidade_do_dossel():
     except ValueError as e:
         return "density" in str(e), f"HighVegetation(3) sem density: ValueError ({e})"
     return False, "HighVegetation(3) sem density: aceito em silêncio, com o dossel desligado"
+
+
+def teste_camada_sem_espessura():
+    """Camada do dossel com espessura 0: fica na temperatura do ar (o Fortran subtraía 273,15 de um valor já em °C)."""
+    from fasst.fasst_step import CanopyLayer
+    camadas = [CanopyLayer(thickness=6.0), CanopyLayer(thickness=0.0), CanopyLayer(thickness=6.0)]
+    x, _, _ = _dossel_na_hora({}, forcante(0, 10.0), 10.0, camadas, altura=12.0)
+    return abs(x[1] - 10.0) <= 0.1, f"camada do meio sem espessura, ar a 10 °C: {x[1]:.1f} °C (limite 0,1 K)"
+
+
+def teste_dossel_sem_media():
+    """A temperatura do dossel que sai (e volta como estado) é a que fecha o balanço das camadas, e não a média móvel dos últimos
+    registros. Ar alternando entre 5 e 15 °C de hora em hora."""
+    import fasst.module_canopy as mc
+    from fasst.fasst_step import HighVegetation
+    p = parametros("B")
+    p.low_veg = LowVegetation(0)
+    p.high_veg = HighVegetation(3, canopy_height_m=999.0, density=999.0)
+    p.initial_temperatures = [(0.0, 10.0), (2.0, 10.0)]
+    f0, x0 = mc.feval, {}
+
+    def feval(n, Eij, x, *a):
+        x0["x"] = [float(v) for v in x[1:4]]
+        return f0(n, Eij, x, *a)
+
+    mc.feval, pior = feval, 0.0
+    try:
+        m = FasstStep(p, forcante(0, 5.0))
+        for k in range(5):
+            m.step(None if k == 0 else forcante(k, 15.0 if k % 2 else 5.0))
+            pior = max([pior] + [abs(float(m.state.canopy_temp[i, m.state.iw]) - TREF - x0["x"][i - 1]) for i in (1, 2, 3)])
+    finally:
+        mc.feval = f0
+    return pior <= 0.05, f"ar entre 5 e 15 °C, 5 h: dossel que sai a até {pior:.2f} K da solução do balanço (limite 0,05)"
 
 
 def teste_newton_do_dossel():
@@ -1542,7 +1578,7 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("10 interceptação", teste_interceptacao, True),
           ("11 G das folhas esféricas", teste_g_esferica, True),
           ("12 conservação da radiação no dossel", teste_conservacao_radiacao_dossel, True),
-          ("13 ar no dossel", teste_ar_no_dossel, False),
+          ("13 ar no dossel", teste_ar_no_dossel, True),
           ("14 Beer-Lambert da difusa", teste_beer_lambert_difusa, True),
           ("15 limite LAI → 0", teste_limite_lai0, False),
           ("16 limite fração de alta 0", teste_limite_fracao0, False),
@@ -1582,7 +1618,9 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("50 onda longa do dossel", teste_onda_longa_dossel, True),
           ("51 fração do dossel", teste_fracao_do_dossel, True),
           ("52 dossel sem densidade", teste_densidade_do_dossel, True),
-          ("53 Newton do dossel", teste_newton_do_dossel, True)]
+          ("53 Newton do dossel", teste_newton_do_dossel, True),
+          ("54 camada sem espessura", teste_camada_sem_espessura, True),
+          ("55 dossel sem média móvel", teste_dossel_sem_media, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

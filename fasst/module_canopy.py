@@ -505,18 +505,19 @@ def roughness(lamda, beta, h, htemp):
 
 
 # ---------------------------------------------------------------------------
-# 5/22  windprofile -- perfis normalizados de vento, UR e temperatura do ar dentro do dossel
+# 5/22  windprofile -- perfis normalizados de vento e UR dentro do dossel
 # ---------------------------------------------------------------------------
-def windprofile(num_layers, zh, glb, sigfh, dz):
+def windprofile(num_layers, zh, sigfh, dz):
     """
-    Perfis normalizados de vento, umidade relativa e temperatura do ar num
-    dossel de n camadas.
-    Tradução literal de windprofile (module_canopy.F90, linhas 1329-1445).
+    Perfis normalizados de vento e umidade relativa num dossel de n camadas.
+    Traduzido de windprofile (module_canopy.F90, linhas 1329-1445). O Fortran
+    também dava um fator para a temperatura do ar, aplicado em °C: o desvio
+    dependia da origem da escala, e a eq. 63 do TR-04-25, em kelvin, daria até
+    14 K. O ar de cada camada parte do ar acima do dossel (ver canopy_met).
     Referência: Yamazaki et al. (1992), J. Applied Meteorology, 31, p.86-103.
     """
     wind_prof = np.zeros(num_layers + 1)
     rh_prof = np.zeros(num_layers + 1)
-    tai = np.zeros(num_layers + 1)
 
     cstar = 1.0                                            # densidade do dossel (adimensional)
     xc = math.log10(cstar)
@@ -551,20 +552,10 @@ def windprofile(num_layers, zh, glb, sigfh, dz):
         if rh_prof[i] <= EPS:
             rh_prof[i] = 0.0
 
-        if glb <= EPS:
-            if abs(-0.05 * (zpercent - 1.0)) * (1.0 - sigfh * 0.1) < 50.0:
-                tai[i] = math.exp(-0.05 * (zpercent - 1.0)) * (1.0 - sigfh * 0.1)
-        else:
-            if abs(0.05 * (zpercent - 1.0)) * (1.0 - sigfh * 0.1) < 50.0:
-                tai[i] = math.exp(0.05 * (zpercent - 1.0)) * (1.0 - sigfh * 0.1)
-        if tai[i] <= EPS:
-            tai[i] = 0.0
-
         wind_prof[i] = _anint(wind_prof[i], 20)
         rh_prof[i] = _anint(rh_prof[i], 20)
-        tai[i] = _anint(tai[i], 20)
 
-    return wind_prof, rh_prof, tai
+    return wind_prof, rh_prof
 
 
 # ---------------------------------------------------------------------------
@@ -1654,7 +1645,6 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
     # ---- variáveis locais (zeradas a cada chamada, como no Fortran) -------
     iterations = 0
     ncsnow = 0
-    ll = 0
     dzflag = 0
     zos = 0.0
     fmu = 0.0
@@ -1675,15 +1665,12 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
     zu = 0.0
     rain = 0.0
     snow = 0.0
-    temp = 0.0
     tot_ep = 0.0
     aground = 0.0
     zdc = 0.0
     zo = 0.0
     bgr = 0.0
     sumdx = 0.0
-    ii = 0
-    j = 0
 
     sabs = np.zeros(NC)
     a = np.zeros(NC)
@@ -1750,8 +1737,6 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
             x[i] = 0.9 * ta                                                 # inicializa camadas na temp. do ar (C)
             state.storcl[i] = 0.0                                    # água armazenada nas folhas (m)
             state.storcs[i] = 0.0                                    # neve armazenada nas folhas
-            if state.infer_test == 0:
-                state.avect[0, i] = x[i]
 
         if state.infer_test == 1:
             for i in range(1, NCLAYERS + 1):
@@ -1843,7 +1828,7 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
         zdc, zo = roughness(sum_lai, sum_sai, state.zh, htemp)
 
         # perfil de vento e umidade relativa no dossel
-        wind_prof, rh_prof, tai = windprofile(ncsnow, state.zh, glb, sigfh, dzveg1)
+        wind_prof, rh_prof = windprofile(ncsnow, state.zh, sigfh, dzveg1)
 
         # fator de correção logarítmico do vento
         wscorr = math.log((state.zh - zdc) / zo) / math.log((zu - zdc) / zo)
@@ -1858,7 +1843,7 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
                 rh_prof[i] = 1e-1
             rh_prof[i] = _anint(rh_prof[i], 20)
 
-            tai[i] = _anint(ta * tai[i], 20)                      # C
+            tai[i] = ta     # C; a folha entra em qfunc: Taf = (1 − 0,65σ)·Ta + 0,65σ·Tc (TR-04-25, eq. 62)
 
         sabs, aground = radiosity(ncsnow, Sij, psi)
 
@@ -1925,38 +1910,14 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
             if dzveg1[i] <= EPS:
                 state.storcl[i] = 0.0
                 state.storcs[i] = 0.0
-                x[i] = tai[i] - TREF
+                x[i] = tai[i]
 
-    ll = 2
-    if state.timstep >= 2:
-        ll = 1
     for i in range(1, NCLAYERS + 1):
         state.storcl[i] = _anint(stcl[i], 20)
         state.storcs[i] = _anint(stcs[i], 20)
 
-        if state.iw > ll or (state.iw == ll and state.infer_test == 1):
-            j = 0
-            temp = state.avect[j + 1, i]
-            while j < ll:
-                state.avect[j, i] = temp
-                j += 1
-                if j <= ll - 1:
-                    temp = state.avect[j + 1, i]
-            state.avect[ll, i] = x[i]
-            ii = ll
-            j = ll
-        else:
-            j = state.iw
-            state.avect[j, i] = x[i]
-            ii = state.iw
-            j = state.iw
-
-        sumt = 0.0
-        while j > -1:
-            sumt = sumt + state.avect[j, i]
-            j -= 1
-
-        x[i] = sumt / float(ii + 1)
+        # O Fortran gravava aqui a média móvel dos últimos registros (avect): a temperatura que saía, e que voltava como
+        # estado, não fechava o balanço das camadas. avect fica só no arquivo de reinício (read_old_data).
         x[i] = _anint(x[i], 10)
 
         state.canopy_temp[i, state.iw] = _anint((x[i] + TREF), 10)   # K
