@@ -33,9 +33,13 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    FALHA ESPERADA: guarda 1,2·10⁶ J/m²K, como uma laje de água de ~30 cm. É a causa do atraso
    de ~4 h da folhagem (Etapa 3 do pente fino).
 7. Volume do nó de cima do solo sob a rasteira. O Δz do nó deve ser a metade da distância ao nó
-   de baixo (0,0075 m). FALHA ESPERADA: new_profile.py:1428-1431 usa metade da distância entre
-   os vizinhos, e a metade de baixo da folhagem entra como solo (0,24 m). É a causa do atraso de
-   ~4 h da superfície do solo (Etapa 3).
+   de baixo (0,0075 m). O new_profile usava metade da distância entre os vizinhos, e a metade de
+   baixo da folhagem entrava como solo (0,24 m), o que atrasava a superfície do solo (Etapa 3).
+   Passa desde a Fase 4 (C4).
+   8b. Os volumes térmicos do solo, do fundo ao topo, somam a altura da coluna. O fundo foi
+   corrigido na Fase 2 (B8); a soma com rasteira fecha desde a Fase 4 (C4).
+   8c. Água que entra num nó de fronteira de uma coluna isotérmica não muda a temperatura dele, com
+   e sem rasteira. Passa sem rasteira desde a Fase 2 (B8) e com rasteira desde a Fase 4 (C4).
 
 8. Subpasso interno do caso B. O initprofile calcula o critério de estabilidade de cada nó,
    0,45·Δz²·ρc/k, e o subpasso deve ficar abaixo do menor deles. Passa desde a
@@ -45,7 +49,7 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    LEg/(ρ_água·L), com o mesmo sinal, e tem de sair da coluna. O Fortran a limitava a ~1e-15 m/s
    (qv_max, só com a condutividade do vapor) e trocava o sinal: evaporar punha água no solo.
 10. Interceptação da chuva pela rasteira. O Fortran somava à lâmina (m) a taxa de chuva (m/s) e zerava
-   o que ficasse abaixo de 1e-6 m. Corrigido (TR-04-25, eqs. 25 a 27): passa. Ver também 36 e 37.
+   o que ficasse abaixo de 1e-6 m. Corrigido (TR-04-25, eqs. 25 a 27): passa. Ver também 37 e 38.
 
 11. Projeção das folhas esféricas. Com a distribuição esférica de ângulos foliares, a projeção
    média vale G(θ) = 0,5 em qualquer direção (Ross, 1981). Dava 0,20, porque
@@ -70,9 +74,9 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    16. a mista com fração de alta 0 deve ser igual à rasteira;
    17. a mista com fração de alta 1 é comparada com a alta também com fração 1: numa mistura de
        áreas seriam iguais; na montagem empilhada, a diferença é a rasteira sob o dossel.
-   FALHAS ESPERADAS: 6,9, 12,8 e 9,0 K (3,6, 6,5 e 9,5 K antes das correções de G, do teto e de
-   Sij). Com LAI ou fração 0 o dossel continua ligado: perde o calor sensível e o latente, que
-   escalam com eles, mas continua irradiando e esfria sem limite (Etapa 6).
+   FALHAS ESPERADAS: 7,3, 16,7 e 8,5 K (medido na Fase 4). Com LAI ou fração 0
+   o dossel continua ligado: perde o calor sensível e o latente, que escalam com eles, mas continua
+   irradiando e esfria sem limite (Etapa 6).
 
 18. Camada-limite das folhas do dossel. canopy_moist (module_canopy.py:1395) usa
    cf = 1 + 0,3/U, sem o 0,01 do coeficiente de Deardorff (1978), Cf = 0,01·(1 + 0,3/U), que
@@ -80,11 +84,10 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    ESPERADA: fica entre 0,25 e 3 s/m, e o coeficiente de calor sensível da folhagem chega a
    ~3000 W/m²K (Etapa 7 do pente fino).
 19. Estômatos da rasteira (caso B). A resistência estomática não pode ficar abaixo de
-   rsmin/LAI. FALHA ESPERADA: module_lowveg.py:287-296 compara a umidade das raízes, ponderada
-   por rk, com a soma do ponto de murcha e da capacidade de campo de todos os nós, sem peso; f2
-   fica 0, e com f2 = 0 o código deixa a resistência em 0 (estômatos abertos ao máximo), onde
-   o IFS a leva ao infinito. Fica 0 nas 24 h. O dossel usa a mesma conta
-   (module_canopy.py:1350-1366). Muda o caso B: precisa de decisão do grupo (Etapa 7).
+   rsmin/LAI. O lowveg_met comparava a umidade das raízes, ponderada por rk, com a soma do ponto
+   de murcha e da capacidade de campo de todos os nós, sem peso; f2 ficava 0, e com f2 = 0 a
+   resistência ficava em 0 (estômatos abertos ao máximo), onde o IFS a leva ao infinito (Etapa 7).
+   Passa desde a Fase 3. O dossel ainda usa a conta antiga (canopy_moist em module_canopy.py).
 20. Folha seca do dossel com estômatos fechados. Sem orvalho possível (folha mais quente que
    o ar), ela não pode receber calor latente. FALHA ESPERADA: canopy_moist calcula o fluxo como
    (q_af − rpp·q_sat) (module_canopy.py:1453); com rpp = 0 sobra q_af, e a folha recebe
@@ -93,8 +96,10 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    fluxo rpp·(q_af − q_sat), a forma de Deardorff; com ela, passa (Etapa 7).
 21. Folha da rasteira com estômatos fechados (caso B). O mesmo que o caso 20, no sflux da
    folha (sflux.py:487, lh·(q_af − r1·q_sat) com r1 = rpp): o latente recebido não pode passar
-   do que o orvalho permite, lh·(q_af − q_sat). FALHA ESPERADA: passa em 94 W/m² nas primeiras
-   36 h. Muda o caso B: precisa de decisão do grupo (Etapa 7).
+   do que o orvalho permite, lh·(q_af − q_sat). Passava em 94 W/m² nas primeiras 36 h (Etapa 7).
+   Passa desde a Fase 3.
+22 a 36. Convergência, congelamento, rasteira e troca com vento fraco: a lista está em
+   tests/README.md, e o critério de cada um, na docstring da função.
 
 Uma FALHA ESPERADA documenta um erro do código atual sem deixar o CI vermelho. Se o teste
 passar a valer (alguém corrigiu o erro), o script acusa, para que a marcação seja retirada.
@@ -102,6 +107,7 @@ passar a valer (alguém corrigiu o erro), o script acusa, para que a marcação 
 Saída 0 quando tudo está como esperado.
 """
 import contextlib
+import copy
 import dataclasses
 import math
 import sys
@@ -115,6 +121,7 @@ from comparar_baseline_grayling import MET, ler_met, parametros, registro  # noq
 import fasst.fasst_main as fm  # noqa: E402
 import fasst.new_profile as npm  # noqa: E402
 import fasst.soil_tmp as stm  # noqa: E402
+from fasst.surfenergy import newdrag  # noqa: E402
 from fasst.constants import LHFUS, TREF  # noqa: E402
 from fasst.functions import Phase, thconds  # noqa: E402
 from fasst.indices import MetCol  # noqa: E402
@@ -380,6 +387,61 @@ def teste_volumes_do_fundo():
         ok = ok and abs(soma - coluna) <= 1e-6
         partes.append(f"caso {caso}: volumes {soma:.4f} m, coluna {coluna:.4f} m")
     return ok, "; ".join(partes)
+
+
+def teste_agua_nas_fronteiras():
+    """B8: com a coluna toda a mesma temperatura, a água que entra num nó de fronteira do solo (fundo e topo, com
+    e sem rasteira) não pode mudar a temperatura dele: o fluxo e o armazenamento de calor têm de usar o mesmo volume."""
+    resultados = [_agua_nas_fronteiras(caso) for caso in "AB"]
+    return all(ok for ok, _ in resultados), (
+        "água entrando (+0,0005 m3/m3) em coluna isotérmica muda o nó em " + "; ".join(txt for _, txt in resultados)
+        + " (limite 0,003 K; acima de 0,0005 m3/m3 o limitador de 0,25 K esconde o erro)")
+
+
+def _agua_nas_fronteiras(caso):
+    guardado = []
+    original = fm.soil_tmp
+
+    def sonda(st, *a):
+        if not guardado:
+            guardado.append(copy.deepcopy((st, a)))
+        return original(st, *a)
+
+    with trocar(soil_tmp=sonda):
+        FasstStep(parametros(caso), registro(ler_met(MET)[0])).step(None)
+
+    def rodar(no, dtheta):
+        st, a = copy.deepcopy(guardado[0])
+        # a[9:] segue a assinatura de soil_tmp depois de airo
+        (dmet, grthcondo, grspheato, zt, delzt, told, iceo, wvco, flowuo, flowlo, fv1o, sinko, sourceo,
+         ph_old, sm_old) = a[9:24]
+        t, n = 293.15, st.nnodes + 1
+        st.stt[:] = st.too[:] = t
+        told[:] = t
+        st.ice[:] = 0.0
+        iceo[:] = 0.0
+        wvco[1:n] = st.wvc[1:n]
+        ph_old[1:n] = st.phead[1:n]
+        sm_old[1:n] = st.soil_moist[1:n]
+        for v in (st.flowu, st.flowl, st.fv1, st.sink, st.source, flowuo, flowlo, fv1o, sinko, sourceo):
+            v[:] = 0.0
+        sm_old[no] -= dtheta
+        # calor advectado (W/m2/K, positivo para cima) pela água que enche o nó: entra pela face de dentro
+        f = 4.19e6 * dtheta * float(st.delzs[no]) / st.deltat_fasst
+        if no == 1:
+            st.flowu[no] = flowuo[no] = -f
+        else:
+            st.flowl[no] = flowlo[no] = f
+        original(st, *a)
+        return float(st.stt[no])
+
+    st = guardado[0][0]
+    ok, partes = True, []
+    for nome, no in (("fundo", 1), ("topo", st.nnodes)):
+        dt = rodar(no, 0.0005) - rodar(no, 0.0)
+        ok = ok and abs(dt) <= 0.003
+        partes.append(f"{nome}: {dt:+.3f} K")
+    return ok, f"caso {caso}, " + ", ".join(partes)
 
 
 def teste_subpasso_estavel():
@@ -702,7 +764,11 @@ def teste_folha_fechada_dossel():
 
 def teste_folha_fechada_rasteira():
     import fasst.surfenergy as sfe
-    orig, excesso = sfe.sflux, []
+    orig, orig_lv, excesso = sfe.sflux, fm.lowveg_met, []
+
+    def lv(st, *a):
+        st.veg_prp[st.vegl_type, 1] = 1e9             # rsmin enorme: estômatos fechados (rpp ~ 0)
+        return orig_lv(st, *a)
 
     def sf(state, vflag, *a):
         r = orig(state, vflag, *a)
@@ -711,11 +777,13 @@ def teste_folha_fechada_rasteira():
             excesso.append(r.lhw - orvalho)
         return r
     sfe.sflux = npm.sflux = sf
+    fm.lowveg_met = lv
     try:
         _rasteira_caso_b(36)
     finally:
         sfe.sflux = npm.sflux = orig
-    ok = max(excesso, default=0.0) <= 5.0
+        fm.lowveg_met = orig_lv
+    ok = bool(excesso) and max(excesso) <= 5.0       # sem amostra o teste não provou nada
     return ok, (f"rasteira (caso B), 36 h: folha com estômatos fechados ({len(excesso)} chamadas): latente "
                 f"recebido acima do orvalho até {max(excesso, default=0.0):.3g} W/m² (limite 5)")
 
@@ -907,7 +975,8 @@ def teste_jacobiano_folha_leve():
 
 def teste_ar_calmo_rasteira():
     """Com vento fraco a folha da rasteira continua trocando: cf·uaf = 0,01·(uaf + 0,3) (Deardorff) e a
-    resistência aerodinâmica não é zero, então rpp > 0 com os estômatos abertos."""
+    resistência aerodinâmica não é zero, então rpp > 0 com os estômatos abertos. Cobertura no teto (0,98): com o
+    vento mínimo de 2 m/s (teste 35), só a folhagem fechada chega abaixo de 0,2 m/s, onde o Fortran zerava a troca."""
     guardado, regs = fm.lowveg_met, []
 
     def lv(st, *a):
@@ -917,23 +986,26 @@ def teste_ar_calmo_rasteira():
     fm.lowveg_met = lv
     try:
         calmo = [forcante(k, 15.0, ws=0.1) for k in range(12)]
-        m = FasstStep(parametros("B"), calmo[0])
+        p = parametros("B")
+        p.low_veg = dataclasses.replace(p.low_veg, density=0.98)
+        m = FasstStep(p, calmo[0])
         for k in range(12):
             m.step(None if k == 0 else calmo[k])
     finally:
         fm.lowveg_met = guardado
     erro = max(abs(cf * u - 0.01 * (u + 0.3)) for u, cf, _, _ in regs)
     rpp = min(p for _, _, p, _ in regs)
-    ok = erro <= 1e-6 and rpp > 0.0
-    return ok, (f"rasteira, 12 h com vento de 0,1 m/s: uaf até {max(u for u, *_ in regs):.3f} m/s; "
+    uaf = min(u for u, *_ in regs)
+    ok = erro <= 1e-6 and rpp > 0.0 and uaf < 0.2
+    return ok, (f"rasteira fechada, 12 h com vento de 0,1 m/s: uaf a partir de {uaf:.3f} m/s (tem de ser < 0,2); "
                 f"cf·uaf difere de Deardorff em até {erro:.2e} m/s (limite 1e-6); rpp mínimo {rpp:.3g} (tem de ser > 0)")
 
 
 def _troca_da_folha(ws, horas=8):
-    """Uma linha por chamada do lowveg_met no caso B com vento constante ws, para os testes 32 a 35."""
+    """Uma linha por chamada do lowveg_met no caso B com vento constante ws, para os testes 33 a 36."""
     import fasst.surfenergy as sfe
     from fasst.functions import spheats
-    lv0, sf0, regs = fm.lowveg_met, sfe.sflux, []
+    lv0, sf0, nd0, se0, regs, cd = fm.lowveg_met, sfe.sflux, sfe.newdrag, npm.surfenergy, [], {}
 
     def lv(st, *a):
         r, d, v = lv0(st, *a), a[-2], st.vegl_type           # d = dmet 0-based: [0] sol, [2] vento
@@ -950,15 +1022,27 @@ def _troca_da_folha(ws, horas=8):
 
     def sf(state, vflag, *a):
         regs[-1][("sh_solo", "sh_folha")[vflag]] = float(a[11])
+        if vflag == 0:                                        # a[9] = taf; falta a densidade, que sai do surfenergy
+            regs[-1]["vento_solo"] = ((1.0 - state.sigfl) * cd[0] + state.sigfl * cd[1]) * float(
+                spheats(a[9], Phase.DRY_AIR)) * state.uaf
         return sf0(state, vflag, *a)
-    fm.lowveg_met, sfe.sflux = lv, sf                         # só no surfenergy: uma chamada por lowveg_met
+
+    def nd(state, vflag, *a):
+        cd[vflag] = nd0(state, vflag, *a)                     # fica a última chamada: a do calor sensível
+        return cd[vflag]
+
+    def se(*a, **k):
+        r = se0(*a, **k)
+        regs[-1]["vento_solo"] *= r.rhoag
+        return r
+    fm.lowveg_met, sfe.sflux, sfe.newdrag, npm.surfenergy = lv, sf, nd, se      # uma chamada por lowveg_met
     try:
         met = [forcante(k, 15.0, ws=ws, rh=50.0) for k in range(horas)]
         m = FasstStep(parametros("B"), met[0])
         for k in range(horas):
             m.step(None if k == 0 else met[k])
     finally:
-        fm.lowveg_met, sfe.sflux = lv0, sf0
+        fm.lowveg_met, sfe.sflux, sfe.newdrag, npm.surfenergy = lv0, sf0, nd0, se0
     return regs
 
 
@@ -985,10 +1069,10 @@ def teste_vento_minimo_folhagem():
 def teste_troca_sem_vento():
     """TR-04-25, eqs. 7 e 32: 2 W/m²K somados à troca sensível da folha e do solo sob ela."""
     regs = [r for r in _troca_da_folha(0.5) if "sh_folha" in r]
-    pior = max(abs(r["sh_folha"] - r["vento"] - 2.0) for r in regs)
-    solo = min(r["sh_solo"] for r in regs)
-    return pior <= 1e-3 and solo >= 2.0, (f"rasteira, 8 h com vento de 0,5 m/s: a parcela sem vento da folha difere de 2 em até "
-                                          f"{pior:.3g} W/m²K; coeficiente do solo a partir de {solo:.3g} (tem de ser >= 2)")
+    folha = max(abs(r["sh_folha"] - r["vento"] - 2.0) for r in regs)
+    solo = max(abs(r["sh_solo"] - r["vento_solo"] - 2.0) for r in regs)
+    return max(folha, solo) <= 1e-3, (f"rasteira, 8 h com vento de 0,5 m/s: a parcela sem vento difere de 2 em até "
+                                      f"{folha:.3g} (folha) e {solo:.3g} W/m²K (solo)")
 
 
 def teste_condutividade_congelado():
@@ -1015,7 +1099,30 @@ def teste_condutividade_congelado():
                           f"{meio:.2f} W/mK; maior desvio do CLM5 {pior:.3f} (limite 0,01)")
 
 
-# (nome, função, deve passar hoje?)
+def teste_troca_vento_fraco():
+    """newdrag com a superfície mais quente que o ar (instável). O denominador ln(z/z0h) − ψh(ζ) + ψh(ζ0) é uma
+    integral de z0h a z, sempre positiva: o coeficiente não pode zerar nem disparar com vento fraco. E a passagem
+    por Rib = −5, onde a fórmula muda, tem de ser contínua."""
+    ta, z = 278.0, 2.0
+
+    def cd(u, ts):
+        st = types.SimpleNamespace(iheightn=z, hm=0.0, uaf=u, rough=0.01, z0l=0.02)
+        return newdrag(st, 1, ta, ts, 2.27e-5)
+
+    ventos = [0.05 + 0.005 * i for i in range(1, 90)]
+    cs = [(cd(u, ta + dt), u) for u in ventos for dt in range(1, 31)]
+    menor, maior = min(c for c, _ in cs), max(c * u for c, u in cs)
+
+    def em_rib(rib, u=0.3):
+        r = rib * u * u / (2.0 * 9.81 * z)
+        return cd(u, ta * (1.0 - r) / (1.0 + r))
+
+    salto = abs(em_rib(-5.01) / em_rib(-4.99) - 1.0)
+    return menor > 0.0 and maior <= 0.05 and salto <= 0.01, (
+        f"superfície 1 a 30 K mais quente, vento 0,055 a 0,5 m/s: menor CD {menor:.3g} (> 0), maior CD·u {maior:.3g} m/s "
+        f"(limite 0,05, uns 60 W/m²K); salto em Rib = −5: {100 * salto:.1f} % (limite 1 %)")
+
+
 def teste_raizes_tiram_a_transpiracao():
     """Caso B, 3 a 40 h, sem chuva até a 41: a água que a coluna perde fora do topo e do fundo tem de ser a que a folha transpira
     (latente da folha menos a evaporação da lâmina). Conta pelo fechamento da coluna, não pelo que o código pede."""
@@ -1028,7 +1135,7 @@ def teste_raizes_tiram_a_transpiracao():
         r = se(state, ii, *a, **k)
         sub[0] = ii
         if ii >= 1:
-            S[("folha", ii)] = r.lhtf * r.rpp * (r.mixrf - r.mixraf) / r.lh * state.deltat_fasst - state.evap_lamina * state.deltat_fasst * 1e3
+            S[("folha", ii)] = r.lhtf * r.rpp * (r.mixrf - r.mixraf) / r.lh * state.deltat_fasst - getattr(state, "evap_lamina", 0.0) * state.deltat_fasst * 1e3
         return r
 
     def _fp(state, isn, qtop, qtopv, *a, **k):
@@ -1084,11 +1191,13 @@ def teste_raizes_nao_esfriam_o_solo():
                                            f"{pior:.2f} K (limite 0,1)")
 
 
+# (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
           ("6 capacidade da folhagem", teste_capacidade_folhagem, False),
           ("7 volume do nó de superfície", teste_volume_no_superficie, True),
           ("8b volumes do fundo", teste_volumes_do_fundo, True),
+          ("8c água nas fronteiras", teste_agua_nas_fronteiras, True),
           ("8 subpasso estável", teste_subpasso_estavel, True),
           ("9 evaporação remove água", teste_evaporacao_remove_agua, True),
           ("10 interceptação", teste_interceptacao, True),
@@ -1113,15 +1222,16 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("29 jacobiano da folha leve", teste_jacobiano_folha_leve, True),
           ("30 ar calmo na rasteira", teste_ar_calmo_rasteira, True),
           ("31 condutividade do solo congelado", teste_condutividade_congelado, True),
-          ("32 Cf da folha", teste_cf_da_folha, True),
-          ("33 estômatos sem déficit de vapor", teste_estomatos_sem_deficit, True),
-          ("34 vento mínimo na folhagem", teste_vento_minimo_folhagem, True),
-          ("35 troca sem vento", teste_troca_sem_vento, True),
-          ("36 balanço da lâmina", teste_balanco_da_lamina, True),
-          ("37 lâmina seca com energia", teste_lamina_seca, True),
-          ("38 chuva com o solo cheio", teste_chuva_com_solo_cheio, True),
-          ("39 raízes", teste_raizes_tiram_a_transpiracao, True),
-          ("40 calor das raízes", teste_raizes_nao_esfriam_o_solo, True)]
+          ("32 troca com vento fraco", teste_troca_vento_fraco, True),
+          ("33 Cf da folha", teste_cf_da_folha, True),
+          ("34 estômatos sem déficit de vapor", teste_estomatos_sem_deficit, True),
+          ("35 vento mínimo na folhagem", teste_vento_minimo_folhagem, True),
+          ("36 troca sem vento", teste_troca_sem_vento, True),
+          ("37 balanço da lâmina", teste_balanco_da_lamina, True),
+          ("38 lâmina seca com energia", teste_lamina_seca, True),
+          ("39 chuva com o solo cheio", teste_chuva_com_solo_cheio, True),
+          ("40 raízes", teste_raizes_tiram_a_transpiracao, True),
+          ("41 calor das raízes", teste_raizes_nao_esfriam_o_solo, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

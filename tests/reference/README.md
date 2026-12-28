@@ -1,8 +1,13 @@
 # Baseline de referência: FASST Python, caso Grayling (MI, 1992)
 
 Gerado pelo Python. **Esta versão não é mais igual ao Fortran:** inclui as correções da Fase 1 do plano de
-correção (B1, B11, D1) e a mudança de fase por entalpia (B2/B4). A anterior, igual ao Fortran, está no
-histórico (tag `v0.1-baseline-grayling`; antes da Fase 1, `baseline-antes-fase1`).
+correção (B1, B11, D1), a mudança de fase por entalpia (B2/B4), a Fase 2 (B8, volume dos nós de fronteira), a Fase 3
+(calor latente da água na rasteira), a Fase 4 (gelo: heave desligado e B3; C4, volume do nó de cima do solo sob a
+rasteira; coeficiente de troca do `newdrag` com vento fraco) e a D4 (troca de calor da folha da rasteira conforme o
+TR-04-25). Com a D4 o caso B volta a ter gelo, em 11 horas (30/09, 05/10 e 06/10).
+A primeira, igual ao Fortran, está no histórico (tag `v0.1-baseline-grayling`; antes da Fase 1,
+`baseline-antes-fase1`; antes da Fase 2, `baseline-antes-fase2`; antes da Fase 3, `baseline-antes-fase3`;
+antes da Fase 4, `baseline-antes-fase4`; antes da D4, `baseline-antes-d4`).
 
 Esta é a "resposta certa" para os testes de regressão da FMU. Os CSVs são a saída do FASST
 em Python nos dois casos do pacote `referencia_fortran_grayling` (enviado pela orientadora).
@@ -10,7 +15,7 @@ em Python nos dois casos do pacote `referencia_fortran_grayling` (enviado pela o
 
 | item | valor |
 |---|---|
-| código | PR #15 (`6462712`) + B1, B11, D1, B2/B4 |
+| código | `main` após o PR #19 (`bc32ef9`) + D4 (PR #20) |
 | Python | 3.14.10 |
 | NumPy | 2.5.2 |
 | sistema | Windows-10-10.0.19045-SP0 |
@@ -66,14 +71,14 @@ Os valores são os números impressos pelo FASST, sem reformatar.
 
 | arquivo | linhas (sem cabeçalho) | colunas | sha256 |
 |---|---|---|---|
-| `2026-11-12-grayling-A-fst.csv` | 648 | 49 | `0e773d065e0ecf8e25ef4850b9ab6f1f572db7234a0e4e8f121222801ed3395c` |
-| `2026-11-12-grayling-A-flx.csv` | 648 | 18 | `00c59c40173c2d9a6208d90f4cea0e79d57da873836d9ab7f96c388e7a6d92ed` |
-| `2026-11-12-grayling-A-vgt.csv` | 648 | 22 | `0510c060b8414b6313b0dbd4738335200161c3a13e7c17cab1f775a6d0324abb` |
-| `2026-11-12-grayling-A-grd.csv` | 7776 | 14 | `980857ba29edba9c1b95dc567f5db43f6bdd48f3bd751f352fdd44e3fa134bf5` |
-| `2026-11-12-grayling-B-fst.csv` | 648 | 49 | `12967c0cfa01d478fa3010ae9c858e4fa320edc1543e39f51457652e26e1bce9` |
-| `2026-11-12-grayling-B-flx.csv` | 648 | 18 | `e3f1bc60fc8f61421bbf02baaec99f925c8c73ef4f489a01b78a10c018f45158` |
-| `2026-11-12-grayling-B-vgt.csv` | 648 | 22 | `b17a4b9ab778df54599644e9f99795ea9fce573c4f2f21919bedf97192bc8374` |
-| `2026-11-12-grayling-B-grd.csv` | 7776 | 14 | `39bcc55145e56632852ad93062495aa6f689c6a3c39cfffb8a7be4a90088c6b5` |
+| `2026-11-12-grayling-A-fst.csv` | 648 | 49 | `aa4d18088840f70f648f0a2503eb77d5e29b65cb99b568409e734a486ad328cf` |
+| `2026-11-12-grayling-A-flx.csv` | 648 | 18 | `c0180b5eec8e522474caa3148903186ea9ab5e425492cf6ca8fce9173ca6d0fd` |
+| `2026-11-12-grayling-A-vgt.csv` | 648 | 22 | `3bc2d97625a1f2c3b6b1ade2dd283f6d362e4cc8b26f6943b9bfd0ea52761314` |
+| `2026-11-12-grayling-A-grd.csv` | 7776 | 14 | `39d0375e328e6c54e8ae47494d68afbceda26eb8ed9bc143282533473be0513c` |
+| `2026-11-12-grayling-B-fst.csv` | 648 | 49 | `3c5808af530e721f27dc49915c3754a236c5b53602339f7d15c8265e05beb9d3` |
+| `2026-11-12-grayling-B-flx.csv` | 648 | 18 | `9caf587ab034087ce5de9049721a593ca850eef50efe495bd0789bffd3a58720` |
+| `2026-11-12-grayling-B-vgt.csv` | 648 | 22 | `643039603f2664ba3f9d31b49cfbd3d9c27d2c2e76f542f68bca036bdca6a1cf` |
+| `2026-11-12-grayling-B-grd.csv` | 7776 | 14 | `337ae5fb9d5d6a9a551daada0b8cf17e03c405214d34f8c2283723efac1f714e` |
 
 `fst` = superfície, `flx` = fluxos de energia, `vgt` = vegetação, `grd` = perfil do solo
 (12 nós por hora, chave `N`).
@@ -99,7 +104,7 @@ diferença máxima é 0; as 6 colunas de texto (`FTU`, `USCS`, `FT`) são iguais
 ## Determinismo
 
 Na `v0.1-baseline-grayling` o comando foi rodado duas vezes e os 8 CSVs saíram idênticos byte a byte. Nesta
-versão foi rodado uma vez só.
+versão também: duas gerações, 8 CSVs idênticos.
 
 ## Limite de precisão
 
