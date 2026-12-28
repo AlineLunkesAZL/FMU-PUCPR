@@ -285,13 +285,13 @@ def lowveg_met(
     # Laço sobre os nós do perfil de solo, 1-based (Fortran: do i=1,nnodes).
     # rk[vegl_type, i]: linha = tipo de vegetação, coluna = nó do solo,
     # ambos 1-based (ver docstring do módulo, "Indexação").
+    # Peso da eq. 28: a umidade disponível, 1 no solo úmido e 0 no ponto de murcha, como na fonte dela (BATS 1e, NCAR/TN-387,
+    # eqs. 61 e 62). O TR-04-25 e o Fortran trazem o complemento, que tirava mais água do nó mais seco.
     state.trmlm = 0.0
     for i in range(1, state.nnodes + 1):
         if state.stt[i] > TREF:
-            state.frl[i] = state.rk[state.vegl_type, i] * (
-                1.0 - (state.soil_moist[i] - state.nsoilp[i, 16]) / (state.nsoilp[i, 17] - state.nsoilp[i, 16])
-            )
-            state.frl[i] = max(0.0, min(1.0, _anint(state.frl[i], 20)))
+            umida = (state.soil_moist[i] - state.nsoilp[i, 16]) / (state.nsoilp[i, 17] - state.nsoilp[i, 16])
+            state.frl[i] = _anint(state.rk[state.vegl_type, i] * max(0.0, min(1.0, umida)), 20)
         else:
             state.frl[i] = 0.0
 
@@ -309,7 +309,7 @@ def lowveg_met(
     # ponytail: o piso 1e-6 é só para a resistência ficar finita.
     f2 = 1.0 / max(f2, 1e-6)
 
-    # TR-04-25, eq. 28 (o nó congelado já entra com frl = 0).
+    # TR-04-25, eq. 28, com o peso acima (o nó congelado já entra com frl = 0).
     state.trmlm = 1.5e-7 * state.sigfl * state.trmlm
 
     # Sem o fator de déficit de vapor (f3): gD = 0 em toda vegetação baixa (TR-04-25, Tabela 2). O Fortran usava

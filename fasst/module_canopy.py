@@ -1340,9 +1340,9 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
     state.trmhm = 0.0                                                          # taxa máx. de transpiração (m/s)
     for i in range(1, state.nnodes + 1):
         if state.stt[i] > TREF:
-            state.frh[i] = state.rk[state.vegh_type, i] * (
-                1.0 - (state.soil_moist[i] - state.nsoilp[i, 16]) / (state.nsoilp[i, 17] - state.nsoilp[i, 16]))
-            state.frh[i] = max(0.0, min(1.0, _anint(state.frh[i], 20)))
+            # peso da eq. 28: ver module_lowveg
+            peso = (state.soil_moist[i] - state.nsoilp[i, 16]) / (state.nsoilp[i, 17] - state.nsoilp[i, 16])
+            state.frh[i] = _anint(state.rk[state.vegh_type, i] * max(0.0, min(1.0, peso)), 20)
         else:
             state.frh[i] = 0.0
 
