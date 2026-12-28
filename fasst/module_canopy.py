@@ -630,12 +630,14 @@ def leaf_slope(num_layers, max_thetak, nthetak, foliage_type, thetak):
 
     for i in range(1, num_layers + 1):
         ft = foliage_type[i]
-        if ft == 1 or ft == 2:
+        if ft == 1 or ft == 2:                                          # TR-04-25, eq. 54 (o Fortran usava 1 e 3 nos pares)
+            s = 1.0 if ft == 1 else -1.0
             for j in range(1, nthetak + 2):
-                f[i, j] = f1 * (1.0 + math.cos(2.0 * thetak[j]))            # planófila, erectófila
+                f[i, j] = f1 * (1.0 + s * math.cos(2.0 * thetak[j]))        # planófila (+), erectófila (−)
         elif ft == 3 or ft == 4:
+            s = -1.0 if ft == 3 else 1.0
             for j in range(1, nthetak + 2):
-                f[i, j] = f1 * (1.0 - math.cos(4.0 * thetak[j]))            # plagiófila, extremófila
+                f[i, j] = f1 * (1.0 + s * math.cos(4.0 * thetak[j]))        # plagiófila (−), extremófila (+)
         elif ft == 5:
             for j in range(1, nthetak + 2):
                 f[i, j] = f1                                            # uniforme

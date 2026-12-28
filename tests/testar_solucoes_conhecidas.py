@@ -960,6 +960,19 @@ def teste_feixe_direto_dossel():
         + " (limite 2 %)")
 
 
+def teste_inclinacao_das_folhas():
+    """TR-04-25, eqs. 53 a 55: com o sol a pino, G = ∫ f(θ)·cosθ dθ, que é (2/π)·(4/3, 2/3, 16/15, 14/15, 1) nas distribuições 1 a 5 e
+    1/2 na esférica."""
+    import numpy as np
+    import fasst.module_canopy as mc
+    _, _, _, thk, fk = mc.kernal(mc.MAX_THETAR, 30, mc.N_THETAR, mc.N_THETAK)
+    exato = [2.0 / math.pi * v for v in (4 / 3, 2 / 3, 16 / 15, 14 / 15, 1.0)] + [0.5]
+    g = [float(mc.mean_proj(1, 30, mc.MAX_THETAR, mc.N_THETAR, mc.N_THETAK, fk,
+                            mc.leaf_slope(1, 30, mc.N_THETAK, np.array([0, t]), thk))[1, 1]) for t in range(1, 7)]
+    return all(abs(a - b) <= 0.02 for a, b in zip(g, exato)), "G a pino, distribuições 1 a 6: " + ", ".join(
+        f"{a:.3f} ({b:.3f})" for a, b in zip(g, exato)) + " (exato entre parênteses; limite 0,02)"
+
+
 def teste_newton_do_dossel():
     """Dia quente, calmo e seco (35 °C, 900 W/m²), em que o Newton anda devagar no fim: a solução não pode ser trocada pela
     temperatura do ar por falta de iterações."""
@@ -1640,7 +1653,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("53 Newton do dossel", teste_newton_do_dossel, True),
           ("54 camada sem espessura", teste_camada_sem_espessura, True),
           ("55 dossel sem média móvel", teste_dossel_sem_media, True),
-          ("56 feixe direto no dossel", teste_feixe_direto_dossel, True)]
+          ("56 feixe direto no dossel", teste_feixe_direto_dossel, True),
+          ("57 inclinação das folhas", teste_inclinacao_das_folhas, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
