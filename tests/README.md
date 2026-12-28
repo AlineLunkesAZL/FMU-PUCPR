@@ -42,7 +42,7 @@ Com o sinal antigo do calor latente (no código do PR #15), o teste falha: 23/09
 
 ## `testar_solucoes_conhecidas.py`: soluções conhecidas
 
-Quarenta e seis casos, cada um com alguns segundos a meio minuto. A docstring do script (casos 1 a 21) e a de cada função (22 a 46) descrevem o caso e seu limite:
+Quarenta e oito casos, cada um com alguns segundos a meio minuto. A docstring do script (casos 1 a 21) e a de cada função (22 a 48) descrevem o caso e seu limite:
 1. degrau de fluxo num meio semi-infinito (erfc);
 2. estado estacionário linear;
 3. avanço da frente de congelamento (Stefan);
@@ -85,14 +85,16 @@ Quarenta e seis casos, cada um com alguns segundos a meio minuto. A docstring do
 43. com a folha do dossel seca, as raízes cedem a água que ele transpira, até o teto da eq. 28;
 44. o teto da eq. 28 é máximo no solo saturado e zero no ponto de murcha (BATS 1e, eqs. 61 e 62);
 45. a evaporação do solo congelado fecha a energia, com o calor de evaporar (vento normal) ou o de sublimar (vento fraco);
-46. o degelo sobre o solo cheio empoça ou escorre, sem passar da porosidade.
+46. o degelo sobre o solo cheio empoça ou escorre, sem passar da porosidade;
+47. a chuva mais fraca que a condutividade saturada infiltra toda, mesmo com o solo seco embaixo;
+48. entre duas camadas saturadas passa a condutividade em série, e sobre concreto não passa quase nada.
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
 fluxo do fundo, para isolar a condução. Os casos 6, 13, 15 a 18 e 20 são FALHAS
 ESPERADAS: documentam erros do código atual, achados nas Etapas 2 a 7 do pente fino. O script
 sai com 0 enquanto eles falham, e com 1 se um deles passar, para que a marcação seja retirada junto com a correção.
 Os casos 1, 3, 4, 5 e 8 passam desde as correções da Fase 1 e da mudança de fase por entalpia, e
-os casos 11, 12 e 14 desde as correções do dossel da Etapa 6. Os casos 7, 23, 31 e 32 passam desde a Fase 4, e o 8b e o 8c, com rasteira, também. Os casos 33 a 36 passam desde a D4. Os casos 9, 10 e 37 a 46 passam desde as correções da água.
+os casos 11, 12 e 14 desde as correções do dossel da Etapa 6. Os casos 7, 23, 31 e 32 passam desde a Fase 4, e o 8b e o 8c, com rasteira, também. Os casos 33 a 36 passam desde a D4. Os casos 9, 10 e 37 a 46 passam desde as correções da água, e o 47, desde a média da condutividade entre os nós. O 48 já passava: ele impede trocar essa média por uma aritmética simples.
 `--sinal-antigo` roda o caso 3 com o calor latente ao contrário na mudança de fase (congelar esfria o
 nó) e sai com 0 se o caso falhar, como deve.
 
