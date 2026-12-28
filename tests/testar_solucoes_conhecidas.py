@@ -1302,6 +1302,36 @@ def teste_energia_da_sublimacao():
         in res.items()) + " (limite 2 %)"
 
 
+def teste_degelo_no_solo_cheio():
+    """Solo nu cheio e congelado, com poça; 4 h de neve e degelo a +6 °C: a água do degelo que não cabe no nó de cima empoça ou
+    escorre. A água do nó, com o gelo contado como água, não passa da porosidade (o gelo ocupa 9 % a mais, e isso é físico).
+    Chegam cerca de 20 mm e cabem 4 (nó e poça)."""
+    def registro_neve(k):
+        f = forcante(k, -8.0 if k < 4 else -1.0 if k < 6 else -3.0 if k < 10 else 6.0)
+        if 4 <= k < 6:
+            f["PREC"], f["PT"] = 4.0, 2.0
+        elif 6 <= k < 10:
+            f["PREC"], f["PT"] = 3.0, 3.0
+        return f
+
+    p = parametros("B")
+    p.low_veg = LowVegetation(0)
+    p.initial_temperatures = [(0.0, -1.0), (2.0, 3.0)]
+    p.initial_moistures = [(0.0, 0.37), (2.0, 0.37)]
+    m = FasstStep(p, registro_neve(0))
+    st, pior, neve = m.state, (-1.0, 0), 0
+    for k in range(30):
+        m.step(None if k == 0 else registro_neve(k))
+        neve += st.hm > 0.0
+        if k >= 6:
+            n = st.nnodes
+            pior = max(pior, (float(st.soil_moist[n] + st.ice[n] * RHO_GELO / 1000.0 - st.nsoilp[n, 24]), k))
+    escoa = getattr(m.fm.profile, "escoamento", 0.0) * 1e3
+    return neve > 6 and pior[0] <= 0.005 and escoa >= 12.0, (
+        f"{neve} h com neve; maior água − porosidade no nó de cima {pior[0]:+.4f}, hora {pior[1]} (limite 0,005); "
+        f"escoam {escoa:.1f} mm (mínimo 12)")
+
+
 def teste_raizes_da_alta():
     """Alta, 17 h: com a folha seca, as raízes cedem a água que o dossel transpira, até o teto da eq. 28 do TR-04-25."""
     import fasst.module_canopy as mc
@@ -1403,7 +1433,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("42 água no solo congelado", teste_agua_no_solo_congelado, True),
           ("43 raízes da alta", teste_raizes_da_alta, True),
           ("44 teto das raízes", teste_teto_das_raizes, True),
-          ("45 energia da sublimação", teste_energia_da_sublimacao, True)]
+          ("45 energia da sublimação", teste_energia_da_sublimacao, True),
+          ("46 degelo no solo cheio", teste_degelo_no_solo_cheio, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

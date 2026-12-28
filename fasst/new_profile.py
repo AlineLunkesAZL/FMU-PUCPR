@@ -653,7 +653,7 @@ def _evaporar_do_gelo(state: FasstState, taxa: float, volume: float) -> None:
 
 
 def _infiltrar(state: FasstState, save: NewProfileState, chega: float, plimit: float) -> float:
-    """Água na superfície do solo sem neve, num subpasso: devolve a infiltração (m/s) e atualiza a poça.
+    """Água na superfície do solo, com ou sem neve, num subpasso: devolve a infiltração (m/s) e atualiza a poça.
 
     `chega` (m/s) é a chuva que alcança o solo mais o degelo. Entra o que cabe no nó de cima; o resto vai para a poça e,
     acima de `plimit`, escorre. O fluxo é a média do subpasso anterior com o atual (Crank-Nicolson), então metade da
@@ -1631,25 +1631,14 @@ def new_profile(
     qtopv = _round20(qtopv)
 
     qtop = qtopi
-    conta_topo = state.hm <= EPS and state.node_type[nnodes] != "WA"
+    infiltra = state.node_type[nnodes] != "WA"          # chuva ou degelo entra por subpasso (`_infiltrar`)
+    conta_topo = infiltra and state.hm <= EPS           # sem neve, a evaporação também sai do solo
 
-    if conta_topo:
+    # Sob a neve o Fortran calculava a entrada uma vez por registro, com a vaga e a poça de um só subpasso, e a repetia
+    # em todos: a água passava da porosidade.
+    if infiltra:
         qtop = save.qtop
-    elif state.node_type[nnodes] != "WA":
-        if state.hpond > EPS or state.nsoilp[nnodes, 24] - (
-            state.soil_moist[nnodes] + state.ice[nnodes]
-        ) < EPS:
-            qtop = max(
-                0.0,
-                (state.nsoilp[nnodes, 24] - (state.soil_moist[nnodes] + state.ice[nnodes]))
-                * state.delzs[nnodes]
-                * f2,
-            )
-            state.hpond = max(0.0, state.hpond - qtop * state.deltat_fasst)
-            if state.hpond > plimit:
-                overland = overland + (state.hpond - plimit)
-                state.hpond = plimit
-    elif state.node_type[nnodes] == "WA":
+    else:
         qtop = 0.0
         state.hpond = 0.0
         overland = 0.0
@@ -1710,13 +1699,13 @@ def new_profile(
             state.interc, goteja, state.storll = interceptar(state, dmet[6])
             dmet[6] = dmet[6] - state.interc + goteja
 
-        if conta_topo:
-            chega = dmet[6] if _aint(state.met[iw, MetCol.PT]) == 2 else goteja
+        if infiltra:
+            chega = 0.0 if not conta_topo else dmet[6] if _aint(state.met[iw, MetCol.PT]) == 2 else goteja
             novo = _infiltrar(state, save, chega + simeltsm * f2, plimit)
             save.qtop = novo
-            tem_poca = state.hpond > EPS
+            tem_poca = conta_topo and state.hpond > EPS
             # O nó de cima congelado quase não tem água líquida: a evaporação sai do gelo, no fim do subpasso.
-            tem_gelo = not tem_poca and state.ice[nnodes] > EPS and _muda_fase_por_entalpia(state, nnodes)
+            tem_gelo = conta_topo and not tem_poca and state.ice[nnodes] > EPS and _muda_fase_por_entalpia(state, nnodes)
             if tem_poca or tem_gelo:
                 qtopv = 0.0
             if novo != qtop:
@@ -2093,7 +2082,7 @@ def new_profile(
                 state, isn, qtop, qtopv, simeltsm, zt, delzt
             )
 
-        if conta_topo and tem_gelo:          # antes de guardar o estado: o próximo subpasso parte já sem esse gelo
+        if infiltra and tem_gelo:          # antes de guardar o estado: o próximo subpasso parte já sem esse gelo
             _evaporar_do_gelo(state, evaprate, delzt[nnodes])
 
         for i in range(1, ntot + 1):
@@ -2118,7 +2107,7 @@ def new_profile(
         y1[4] = mixrg
 
         # ponytail: se a poça seca no meio do subpasso, o que faltar evaporar não sai do solo (< 0,01 mm).
-        if conta_topo and tem_poca:
+        if infiltra and tem_poca:
             state.hpond = max(0.0, _round20(state.hpond + evaprate * state.deltat_fasst))
 
         # A lâmina avança a cada subpasso; o Fortran só a guardava no fim do registro, e os subpassos
@@ -2169,7 +2158,7 @@ def new_profile(
 
     state.storll = state.stll
     state.storls = state.stls
-    if not conta_topo:
+    if not infiltra:
         save.qtop = qtop
     save.airo = dmet[4]
 
