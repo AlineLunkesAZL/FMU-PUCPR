@@ -125,7 +125,7 @@ from fasst.surfenergy import newdrag  # noqa: E402
 from fasst.constants import LHFUS, TREF  # noqa: E402
 from fasst.functions import Phase, thconds  # noqa: E402
 from fasst.indices import MetCol  # noqa: E402
-from fasst.fasst_step import FasstStep, LowVegetation  # noqa: E402
+from fasst.fasst_step import FasstStep, LowVegetation, SoilLayer  # noqa: E402
 
 SIGMA = 5.67e-8
 RHO_W, RHO_GELO = 1000.0, 917.0
@@ -674,7 +674,8 @@ def _solo_nu_sintetico(horas, temperaturas, ar, chuva):
 
 def teste_chuva_com_solo_cheio():
     """Chuva de 11,15 mm na hora 51 do Grayling, com o nó de cima cheio no começo da hora: toda ela tem de entrar no solo, ficar na
-    poça ou escorrer. E 3 h de chuva sintética a 30 mm/h, acima da condutividade saturada (11,8 mm/h): tem de escorrer, sem perda."""
+    poça ou escorrer. E 3 h de chuva sintética a 30 mm/h, acima da condutividade saturada (11,8 mm/h): tem de escorrer, sem perda.
+    Richards numa malha de 1 cm, fora do FASST, dá 23,5 mm de escoamento mais poça; com a média harmônica o modelo dava 58,8."""
     (_, _, entra), _, m = _solo_nu_grayling(48, 56)
     met = ler_met(MET)
     chuva = sum(met[k]["prec"] for k in range(48, 56))
@@ -682,9 +683,9 @@ def teste_chuva_com_solo_cheio():
     falta = chuva - entra - poca - escorre
     h, forte = _solo_nu_sintetico(6, [(0.0, 15.0), (2.0, 15.0)], lambda k: 15.0, lambda k: 30.0 if 2 <= k < 5 else 0.0)
     erro, corre = h[-1][1], getattr(forte.fm.profile, "escoamento", 0.0) * 1e3
-    ok = abs(falta) <= 0.01 * chuva and abs(erro) <= 0.45 and corre > 45.0
+    ok = abs(falta) <= 0.01 * chuva and abs(erro) <= 0.45 and 20.0 <= corre <= 45.0
     return ok, (f"48 a 56 h: chuva {chuva:.2f} = solo {entra:.2f} + poça {poca:.2f} + escoamento {escorre:.2f} mm; falta {falta:+.3f} mm "
-                f"(limite 1 %); chuva forte de 90 mm: escorrem {corre:.1f} mm (mínimo 45), erro {erro:+.3f} mm (limite 0,5 %)")
+                f"(limite 1 %); chuva forte de 90 mm: escorrem {corre:.1f} mm (limite 20 a 45), erro {erro:+.3f} mm (limite 0,5 %)")
 
 
 def teste_interceptacao():
@@ -1389,6 +1390,38 @@ def teste_teto_das_raizes():
         f"{veg} {fr[veg, 0.98]:.3f} e {fr[veg, 0.0272]:.3f}" for veg in ("rasteira", "alta"))
 
 
+def teste_chuva_abaixo_de_ks():
+    """Chuva constante mais fraca que a condutividade saturada infiltra toda, por mais seco que esteja o solo embaixo (Rubin e Steinhardt,
+    1963): 6 h de 9 mm/h na areia (SP) a 15 °C, onde K saturada = 11,8 · (0,539 + 0,021 · 15) = 10,07 mm/h."""
+    h, m = _solo_nu_sintetico(8, [(0.0, 15.0), (2.0, 15.0)], lambda k: 15.0, lambda k: 9.0 if 2 <= k < 8 else 0.0)
+    escoa, poca, nc = m.fm.profile.escoamento * 1e3, float(m.state.hpond) * 1e3, len(m.fm.profile.nao_convergidos)
+    erro = h[-1][1]
+    ok = escoa + poca <= 0.01 and abs(erro) <= 0.1 and nc == 0
+    return ok, (f"54 mm em 6 h, a 90 % da condutividade saturada: escoam {escoa:.2f} mm e empoçam {poca:.2f} (limite da soma 0,01); "
+                f"erro da água {erro:+.3f} mm (limite 0,1); {nc} subpassos sem convergir (limite 0)")
+
+
+def teste_camadas_em_serie():
+    """Areia (SP) sobre outra camada, tudo saturado e com a mesma carga: entre os nós das duas passa a condutividade em série, a média
+    harmônica das saturadas (Freeze e Cherry, 1979). Sobre concreto (tipo 20, Ks = 1e-10 cm/s) não passa quase nada."""
+    razoes = []
+    for tipo in (12, 20):                                              # argila (CH) e concreto (CO)
+        p = parametros("A")
+        p.layers = [SoilLayer(6, 0.3), SoilLayer(tipo, 1.7)]
+        m = FasstStep(p, forcante(0, 15.0))
+        m.step(None)
+        st, n = m.state, m.state.nnodes
+        j = next(i for i in range(1, n + 1) if st.ntype[i] == 6)       # nó mais fundo da areia
+        for i in range(1, n + 1):
+            st.soil_moist[i], st.ice[i], st.phead[i], st.stt[i] = float(st.nsoilp[i][9]), 0.0, 0.0, TREF + 15.0
+        fm.flow_param(st, 1, 0.0, 0.0, 0.0, st.nz, st.delzs)
+        ks, d = [float(st.nsoilp[i][7]) * 1e-2 * (0.53888 + 0.02096 * 15.0) for i in (j - 1, j)], [float(st.delzs[i]) for i in (j - 1, j)]
+        serie = sum(d) / (d[0] / ks[0] + d[1] / ks[1])
+        razoes.append(float(st.khl[j]) * float(st.nz[j] - st.nz[j - 1]) / serie)
+    return all(abs(r - 1.0) <= 0.01 for r in razoes), (
+        f"condutividade entre as camadas / em série: areia sobre argila {razoes[0]:.3f}, sobre concreto {razoes[1]:.3f} (limite 1 ± 0,01)")
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
@@ -1434,7 +1467,9 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("43 raízes da alta", teste_raizes_da_alta, True),
           ("44 teto das raízes", teste_teto_das_raizes, True),
           ("45 energia da sublimação", teste_energia_da_sublimacao, True),
-          ("46 degelo no solo cheio", teste_degelo_no_solo_cheio, True)]
+          ("46 degelo no solo cheio", teste_degelo_no_solo_cheio, True),
+          ("47 chuva abaixo da condutividade saturada", teste_chuva_abaixo_de_ks, True),
+          ("48 camadas em série", teste_camadas_em_serie, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

@@ -45,15 +45,15 @@ DOIS MODOS, selecionados por `isn`
     `klh(1)`/`kvh(1)` continuam com o zero da zeragem inicial. Ou seja,
     nesse modo o unico resultado util sao `klhtop`/`kvhtop`/`kvttop`.
   * `isn == 1` (os outros 3): perfil completo, laco de condutividades
-    em 1..nnodes e depois as medias de Cherry & Freeze em 1..ntemp,
+    em 1..nnodes e depois as medias entre nos vizinhos em 1..ntemp,
     escrevendo `khu`, `khl`, `vin`, `fv1`, `flowu`, `flowl`.
 
 Note a assimetria de faixas: as condutividades sao calculadas em
 `isn..nnodes`, mas as medias percorrem `1..ntemp`, e `ntemp` pode
 exceder `nnodes` (nos de neve/vegetacao/ar acima do perfil de solo).
 Para `nnodes < i <= ntemp`, `klh(i)`/`kvh(i)` valem 0, logo
-`kdenom == 0` e os caminhos khll/khlv caem nos seus `else` -- e por
-isso que os guards `dabs(kdenom) /= 0d0` existem (ver ponto 6).
+`kdenom == 0` e khlv cai no seu `else` -- e por isso que os guards
+`dabs(kdenom) /= 0d0` existem (ver ponto 6); khll e 0 em `_k_entre_nos`.
 
 Estado mutado (nenhum aparece na lista de argumentos formais)
 --------------------------------------------------------------
@@ -139,6 +139,27 @@ def _round20(x: float) -> float:
     return _anint(x, 20)
 
 
+def _k_entre_nos(klh: np.ndarray, ks: np.ndarray, ice: np.ndarray, delz: np.ndarray, i: int, j: int) -> float:
+    """Condutividade da agua liquida entre dois nos vizinhos (m/s).
+
+    Condutividade saturada em serie (media harmonica, exata entre camadas) vezes a media aritmetica da
+    relativa, klh/ks. Num solo so, e a media aritmetica de klh, a do HYDRUS-1D (manual 4.17, eq. 7.1); a
+    separacao em duas medias e a do VS2DI (Szymkiewicz et al., 2015, Geologos 21(3):161-167). O Fortran
+    usava a harmonica de klh: com o no de baixo seco ela vai a zero e segura a infiltracao (testes 47 e 48).
+
+    Com gelo num dos nos, continua a harmonica de klh: `_mudar_fase` congela toda a agua do no, a carga dele
+    vai ao minimo, e a media aritmetica puxaria agua para o gelo sem limite (testes 24 e 42).
+    ponytail: a media muda de uma vez quando aparece gelo; curva de congelamento (agua nao congelada) se for preciso.
+    """
+    if ice[i] > EPS or ice[j] > EPS:
+        den = klh[i] * delz[j] + klh[j] * delz[i]
+        return klh[i] * klh[j] * (delz[i] + delz[j]) / den if den != 0.0 else 0.0
+    den = ks[i] * delz[j] + ks[j] * delz[i]
+    if den == 0.0:
+        return 0.0
+    return 0.5 * (klh[i] * ks[j] + klh[j] * ks[i]) * (delz[i] + delz[j]) / den
+
+
 def flow_param(
     state: FasstState,
     isn: int,
@@ -216,6 +237,7 @@ def flow_param(
 
     impflag = _ints(_NODESZ)
     klh = _reals(_NODESZ)
+    ks = _reals(_NODESZ)       # condutividade saturada (m/s); 0 no no impermeavel e fora do solo
     klt = _reals(_NODESZ)
     kvh = _reals(_NODESZ)
     kvt = _reals(_NODESZ)
@@ -259,6 +281,7 @@ def flow_param(
             impflag[i] = 1
 
         if impflag[i] == 0:
+            ks[i] = nsoilp[i][7] * 1e-2
             rhow = dense(stt[i], 0.0, d1i)                               # kg/m^3 (water density)
 
             # Sem guard contra nsoilp[i][9] == nsoilp[i][8] -- ver ponto 11.
@@ -411,7 +434,7 @@ def flow_param(
     klbot = _round20(klbot)
     kvbot = _round20(kvbot)
 
-    # ---- medias de klh e kvh (Cherry & Freeze, fluxo perpendicular) ----
+    # ---- medias de klh (_k_entre_nos) e de kvh (harmonica, Cherry & Freeze, fluxo perpendicular) ----
     if isn == 1:
         d2i = Phase.WATER_VAPOR   # linha 260 -- e ESTE o valor que sph2/cv usam
         for i in range(1, ntemp + 1):  # `do i=1,ntemp  !ntot` no original
@@ -450,11 +473,7 @@ def flow_param(
                         sph2 = spheats(stt[i], d2i) * dense(stt[i], 0.0, d2i)
 
                         knum = delz[i - 1] + delz[i]                              # m
-                        kdenom = klh[i - 1] * delz[i] + klh[i] * delz[i - 1]      # m^2/s
-                        if abs(kdenom) != 0.0:                                    # ponto 6: teste de zero exato
-                            khll = klh[i] * klh[i - 1] * knum / kdenom            # m/s
-                        else:
-                            khll = 0.0
+                        khll = _k_entre_nos(klh, ks, state.ice, delz, i, i - 1)
 
                         kdenom = kvh[i - 1] * delz[i] + kvh[i] * delz[i - 1]      # m^s/s [sic]
                         if abs(kdenom) != 0.0:
@@ -511,11 +530,7 @@ def flow_param(
                     fvl1 = lhe * rd1 * vinlv                                       # W/m^2
 
                     knum = delz[i] + delz[i + 1]                                   # m
-                    kdenom = klh[i] * delz[i + 1] + klh[i + 1] * delz[i]           # m^2/s
-                    if abs(kdenom) != 0.0:
-                        khul = klh[i] * klh[i + 1] * knum / kdenom                 # m/s
-                    else:
-                        khul = 0.0
+                    khul = _k_entre_nos(klh, ks, state.ice, delz, i, i + 1)
                     kdenom = kvh[i] * delz[i + 1] + kvh[i + 1] * delz[i]           # m^2/s
                     if abs(kdenom) != 0.0:
                         khuv = kvh[i] * kvh[i + 1] * knum / kdenom                 # m/s
@@ -550,11 +565,7 @@ def flow_param(
                     sph2 = spheats(stt[i], d2i) * dense(stt[i], 0.0, d2i)
 
                     knum = delz[i - 1] + delz[i]                                   # m
-                    kdenom = klh[i - 1] * delz[i] + klh[i] * delz[i - 1]           # m^2/s
-                    if abs(kdenom) != 0.0:
-                        khll = klh[i] * klh[i - 1] * knum / kdenom                 # m/s
-                    else:
-                        khll = 0.0
+                    khll = _k_entre_nos(klh, ks, state.ice, delz, i, i - 1)
                     kdenom = kvh[i - 1] * delz[i] + kvh[i] * delz[i - 1]           # m^s/s [sic]
                     if abs(kdenom) != 0.0:
                         khlv = kvh[i] * kvh[i - 1] * knum / kdenom                 # m/s
@@ -581,11 +592,7 @@ def flow_param(
                     fvl1 = lhe * rd1 * vinlv                                       # W/m^2
 
                     knum = delz[i] + delz[i + 1]                                   # m
-                    kdenom = klh[i] * delz[i + 1] + klh[i + 1] * delz[i]           # m^2/s
-                    if abs(kdenom) != 0.0:
-                        khul = klh[i] * klh[i + 1] * knum / kdenom                 # m/s
-                    else:
-                        khul = 0.0
+                    khul = _k_entre_nos(klh, ks, state.ice, delz, i, i + 1)
                     kdenom = kvh[i] * delz[i + 1] + kvh[i + 1] * delz[i]           # m^2/s
                     if abs(kdenom) != 0.0:
                         khuv = kvh[i] * kvh[i + 1] * knum / kdenom                 # m/s
