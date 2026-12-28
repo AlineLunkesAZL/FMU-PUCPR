@@ -1266,6 +1266,42 @@ def teste_agua_no_solo_congelado():
                 f"com 16 mm de chuva e o degelo, até 24 h, erra {erro:+.3f} mm (limite 0,16)")
 
 
+def teste_energia_da_sublimacao():
+    """Solo nu congelado, ar a −8 °C, 30 h: a entalpia da coluna cai o que o topo perde. Com vento de 0,1 m/s o surfenergy cobra o calor
+    de sublimação, que já inclui o de fundir o gelo que sai; com 2 m/s, só o de evaporar. O gelo que sai leva sua entalpia (−L·m)."""
+    res = {}
+    for ws in (0.1, 2.0):
+        m = modelo([(0.0, 0.5), (2.0, 3.0)], 0.4, -8.0, ws=ws, rh=30.0)
+        st, F, U = m.state, [0.0, 0.0], [None]
+        se, mf = npm.surfenergy, npm._mudar_fase
+
+        def _se(*a, **k):
+            U[0] = se(*a, **k)
+            return U[0]
+
+        def _mf(s, *a):
+            r, dt = U[0], s.deltat_fasst
+            F[0] += dt * (0.5 * (r.isurfg + s.isurfoldg) + 0.075)                       # fluxo do topo e do fundo (W/m²)
+            if s.meltfl == "s":
+                F[1] += r.lheatg * (r.mixraf - r.rhsurf * r.mixrgrs) / r.lh * dt        # kg/m²; sublimar < 0
+            return mf(s, *a)
+
+        npm.surfenergy, npm._mudar_fase = _se, _mf
+        try:
+            for k in range(30):
+                m.step(None if k == 0 else forcante(k, -8.0, ws=ws, rh=30.0))
+                if k == 3:
+                    H0 = entalpia(st)
+                    F[:] = 0.0, 0.0
+        finally:
+            npm.surfenergy, npm._mudar_fase = se, mf
+        res[ws] = (entalpia(st) - H0, F[0] - LHFUS * F[1], F[1])
+    pior = max(abs(dh / q - 1.0) for dh, q, _ in res.values())
+    return res[0.1][2] < -0.5 and res[2.0][2] == 0.0 and pior <= 0.02, "; ".join(
+        f"vento {ws} m/s: ΔH {dh / 1e6:.3f}, esperado {q / 1e6:.3f} MJ/m², {-s:.2f} mm com o calor de sublimação" for ws, (dh, q, s)
+        in res.items()) + " (limite 2 %)"
+
+
 def teste_raizes_da_alta():
     """Alta, 17 h: com a folha seca, as raízes cedem a água que o dossel transpira, até o teto da eq. 28 do TR-04-25."""
     import fasst.module_canopy as mc
@@ -1366,7 +1402,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("41 calor das raízes", teste_raizes_nao_esfriam_o_solo, True),
           ("42 água no solo congelado", teste_agua_no_solo_congelado, True),
           ("43 raízes da alta", teste_raizes_da_alta, True),
-          ("44 teto das raízes", teste_teto_das_raizes, True)]
+          ("44 teto das raízes", teste_teto_das_raizes, True),
+          ("45 energia da sublimação", teste_energia_da_sublimacao, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
