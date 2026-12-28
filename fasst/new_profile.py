@@ -637,6 +637,18 @@ def _mudar_fase(state, d1i, d2i) -> None:
         state.phead[i] = head(state, i, state.soil_moist[i])
 
 
+def _evaporar_do_gelo(state: FasstState, taxa: float) -> None:
+    """Evaporação (taxa < 0) ou orvalho (m/s de água) no nó de cima congelado, num subpasso: sai ou entra no gelo.
+
+    O latente cobrado é o de evaporar; o de fundir o gelo que saiu vem do próprio nó, e a entalpia fecha.
+    """
+    n = state.nnodes
+    rhoi = dense(min(state.stt[n], TREF), 0.0, Phase.ICE)
+    novo = max(0.0, state.ice[n] + taxa * state.deltat_fasst / state.delzs[n] * dense(TREF, 0.0, Phase.WATER) / rhoi)
+    state.stt[n] += (novo - state.ice[n]) * rhoi * LHFUS / state.grspheat[n]
+    state.ice[n] = novo
+
+
 def _infiltrar(state: FasstState, save: NewProfileState, chega: float, plimit: float) -> float:
     """Água na superfície do solo sem neve, num subpasso: devolve a infiltração (m/s) e atualiza a poça.
 
@@ -1700,7 +1712,9 @@ def new_profile(
             novo = _infiltrar(state, save, chega + simeltsm * f2, plimit)
             save.qtop = novo
             tem_poca = state.hpond > EPS
-            if tem_poca:
+            # O nó de cima congelado quase não tem água líquida: a evaporação sai do gelo, no fim do subpasso.
+            tem_gelo = not tem_poca and state.ice[nnodes] > EPS and _muda_fase_por_entalpia(state, nnodes)
+            if tem_poca or tem_gelo:
                 qtopv = 0.0
             if novo != qtop:
                 qtop = novo
@@ -1848,7 +1862,7 @@ def new_profile(
             isg, isf = fe.isurfg, fe.isurff
             disg, disf, disfg, disgf = fe.disurfg, fe.disurff, fe.disurffg, fe.disurfgf
             lh1 = fe.lh  # discarded -- see module docstring, point 11
-            if conta_topo and not tem_poca:
+            if conta_topo and not (tem_poca or tem_gelo):
                 qtopv = evaprate
 
             # -- hydraulic parameters -----------------------------------------
@@ -2056,7 +2070,7 @@ def new_profile(
             disg, disf, disfg, disgf = fe.disurfg, fe.disurff, fe.disurffg, fe.disurfgf
             state.lhes[iw] = fe.lh  # ONLY this call retains lh -- point 11
 
-            if conta_topo and not tem_poca:
+            if conta_topo and not (tem_poca or tem_gelo):
                 qtopv = evaprate
 
             if state.node_type[nnodes] == "WA":
@@ -2075,6 +2089,9 @@ def new_profile(
             qbot, save.klhtop, kvhtop, kvttop = flow_param_fn(
                 state, isn, qtop, qtopv, simeltsm, zt, delzt
             )
+
+        if conta_topo and tem_gelo:          # antes de guardar o estado: o próximo subpasso parte já sem esse gelo
+            _evaporar_do_gelo(state, evaprate)
 
         for i in range(1, ntot + 1):
             y[1, i] = state.stt[i]

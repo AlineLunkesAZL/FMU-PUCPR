@@ -392,6 +392,12 @@ def soil_moisture(state: FasstState, sm_old, wvco, iceo, sourceo, sinkro, vino, 
                         or state.node_type[i] == 'RO'):
                     smt = smv
 
+                # No nó de solo com gelo a curva de retenção quase não responde (dsmdh ~ 0) e a água que entrava sumia:
+                # a umidade sai do balanço do subpasso, e _mudar_fase congela o que chegou.
+                if state.ntype[i] <= 25 and state.ice[i] > EPS:
+                    smt = max(0.0, sm_old[i] - 0.5 * (state.vin[i] + vino[i]) * state.deltat_fasst / state.delzs[i]
+                              - 0.5 * (state.sinkr[i] + sinkro[i]))
+
                 smt = _anint(smt, 10)
                 f2 = smt + state.ice[i] * dwi
 
