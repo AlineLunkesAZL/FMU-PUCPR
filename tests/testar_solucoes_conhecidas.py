@@ -943,6 +943,23 @@ def teste_dossel_sem_media():
     return pior <= 0.05, f"ar entre 5 e 15 °C, 5 h: dossel que sai a até {pior:.2f} K da solução do balanço (limite 0,05)"
 
 
+def teste_feixe_direto_dossel():
+    """Beer-Lambert do feixe direto (CLM 4.0, NCAR/TN-478, eq. 3.1 e seção 4.1): exp(−K·LAI), K = G/cos(zênite), G = 0,5 nas folhas
+    esféricas. Folhas quase negras, LAI 2, céu sem difusa; e direta + difusa sob o dossel = total."""
+    from fasst.fasst_step import CanopyLayer
+    lai, saida = 2.0, []
+    for zen in (0.0, 45.0, 75.0):
+        f = forcante(0, 15.0)
+        f.update(TSOL=500.0, DIR=500.0, DIF=0.0, ZEN=zen)
+        negras = [CanopyLayer(clump=1.0, reflectance=1e-6, transmittance=1e-6) for _ in range(3)]
+        _, d, st = _dossel_na_hora({5: lai, 6: lai}, f, 15.0, negras)
+        sig = float(st.sigfh)
+        saida.append((zen, (d[1] / 500.0 - (1.0 - sig)) / sig, math.exp(-0.5 * lai / math.cos(math.radians(zen))), d[9] + d[10] - d[1]))
+    return all(abs(t - r) <= 0.02 * r + 1e-3 and abs(s) <= 0.01 for _, t, r, s in saida), (
+        "transmissão do feixe direto: " + "; ".join(f"zênite {z:g}°: {t:.3f}, Beer-Lambert {r:.3f}" for z, t, r, _ in saida)
+        + " (limite 2 %)")
+
+
 def teste_newton_do_dossel():
     """Dia quente, calmo e seco (35 °C, 900 W/m²), em que o Newton anda devagar no fim: a solução não pode ser trocada pela
     temperatura do ar por falta de iterações."""
@@ -1622,7 +1639,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("52 dossel sem densidade", teste_densidade_do_dossel, True),
           ("53 Newton do dossel", teste_newton_do_dossel, True),
           ("54 camada sem espessura", teste_camada_sem_espessura, True),
-          ("55 dossel sem média móvel", teste_dossel_sem_media, True)]
+          ("55 dossel sem média móvel", teste_dossel_sem_media, True),
+          ("56 feixe direto no dossel", teste_feixe_direto_dossel, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

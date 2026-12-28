@@ -119,7 +119,7 @@ from .module_lowveg import _list_items
 __all__ = [
     "CanopySavedState", "canopy_met", "canopy_prop", "canopy_moist",
     "roughness", "windprofile", "scalc_2a", "kernal", "leaf_slope",
-    "mean_proj", "gap_prob", "fmatrix", "fmatrix_ol", "smatrix", "onda_longa", "radiosity", "feval",
+    "mean_proj", "gap_prob", "fmatrix", "fmatrix_ol", "smatrix", "onda_longa", "feixe_direto", "radiosity", "feval",
     "bfunc", "qfunc", "output", "solve", "matinv", "ludcmp", "lubksb",
     "veg_proph",
 ]
@@ -926,6 +926,30 @@ def scalc_2a(num_layers, max_thetar, n_thetar, n_thetak, foliage_type, lai, sai,
 
 
 # ---------------------------------------------------------------------------
+# feixe_direto -- interceptação da solar direta por camada (não está no Fortran, que tratava toda a solar como difusa)
+# ---------------------------------------------------------------------------
+def feixe_direto(num_layers, foliage_type, lai, clump, zen):
+    """
+    Fração do feixe direto, com zênite `zen` (graus), que cada corpo intercepta sem colisão antes: coluna no formato da do
+    céu em Sij (2..n+1 = camadas, n+2 = solo). A transmissão de cada camada é exp(−G(zen)·Ω·LAI/cos(zen)) (Beer-Lambert;
+    CLM 4.0, NCAR/TN-478, eq. 3.1 e seção 4.1; TR-04-25, eqs. 52 e 53, com a direção do sol).
+    """
+    max_thetak = 30
+    thetar, _, _, thetak, fk = kernal(MAX_THETAR, max_thetak, N_THETAR, N_THETAK)
+    g = mean_proj(num_layers, max_thetak, MAX_THETAR, N_THETAR, N_THETAK, fk,
+                  leaf_slope(num_layers, max_thetak, N_THETAK, foliage_type, thetak))
+    z = math.radians(zen)
+    coluna, chega = np.zeros(num_layers + 3), 1.0
+    for i in range(1, num_layers + 1):
+        gz = float(np.interp(z, thetar[1:N_THETAR + 2], g[i, 1:N_THETAR + 2]))
+        passa = math.exp(-gz * max(clump[i], 1e-2) * lai[i] / math.cos(z))
+        coluna[i + 1] = chega * (1.0 - passa)
+        chega *= passa
+    coluna[num_layers + 2] = chega
+    return coluna
+
+
+# ---------------------------------------------------------------------------
 # 20/22  ludcmp -- decomposicao LU com pivoteamento parcial (Numerical Recipes)
 # ---------------------------------------------------------------------------
 def ludcmp(num_layers, a):
@@ -1662,6 +1686,7 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
     lw = 0.0
     ftg = 0.0
     laim = 0.0
+    p_dir = None        # transmissão do feixe direto até o solo; None sem direta no registro
     wscorr = 0.0
     zu = 0.0
     rain = 0.0
@@ -1850,6 +1875,14 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
 
             tai[i] = ta     # C; a folha entra em qfunc: Taf = (1 − 0,65σ)·Ta + 0,65σ·Tc (TR-04-25, eq. 62)
 
+        # Só a primeira colisão distingue a direta da difusa; o que as folhas espalham é difuso (Sij). Sem direta ou zênite no
+        # registro, tudo é difuso.
+        direta, zen = state.dmet1[state.iw, 9], state.met[state.iw, MetCol.ZEN]
+        if abs(direta - state.mflag) > EPS and 0.0 < direta <= glb * 1.001 and 0.0 <= zen < 90.0:
+            f_dir = min(1.0, direta / glb)
+            coluna = feixe_direto(ncsnow, foliage_type, lai, clump, zen)
+            p_dir = coluna[ncsnow + 2]
+            Sij[:, 1] = f_dir * coluna + (1.0 - f_dir) * Sij[:, 1]
         sabs, aground = radiosity(ncsnow, Sij, psi)
 
         sumdx = 0.0
@@ -1960,8 +1993,12 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
     if state.met[state.iw, MetCol.TSOL] > EPS and state.dmet1[state.iw, 1] > EPS:
         if _aint(abs(state.dmet1[state.iw, 8] - state.mflag) * 1e5) * 1e-5 > EPS:
             state.dmet1[state.iw, 8] = state.dmet1[state.iw, 8] * state.dmet1[state.iw, 1] / state.met[state.iw, MetCol.TSOL]  # solar refletido (W/m^2)
-        state.dmet1[state.iw, 9] = state.dmet1[state.iw, 9] * state.dmet1[state.iw, 1] / state.met[state.iw, MetCol.TSOL]        # solar direto (W/m^2)
-        state.dmet1[state.iw, 10] = state.dmet1[state.iw, 10] * state.dmet1[state.iw, 1] / state.met[state.iw, MetCol.TSOL]      # solar difuso (W/m^2)
+        if p_dir is None:
+            state.dmet1[state.iw, 9] = state.dmet1[state.iw, 9] * state.dmet1[state.iw, 1] / state.met[state.iw, MetCol.TSOL]    # solar direto (W/m^2)
+            state.dmet1[state.iw, 10] = state.dmet1[state.iw, 10] * state.dmet1[state.iw, 1] / state.met[state.iw, MetCol.TSOL]  # solar difuso (W/m^2)
+        else:
+            state.dmet1[state.iw, 9] *= aberto + state.sigfh * p_dir
+            state.dmet1[state.iw, 10] = state.dmet1[state.iw, 1] - state.dmet1[state.iw, 9]
     else:
         if _aint(abs(state.dmet1[state.iw, 8] - state.mflag) * 1e5) * 1e-5 > EPS:
             state.dmet1[state.iw, 8] = 0.0
