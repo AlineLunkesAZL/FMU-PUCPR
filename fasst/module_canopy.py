@@ -1415,9 +1415,10 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
         ep = _anint(ep, 20)
 
         if rl[i] + ra[i] > EPS:
-            # doc ponto 4: ff/rpf/rptr NÃO são reiniciadas a cada i — se esta
+            # doc ponto 4: rpf/rptr NÃO são reiniciadas a cada i — se esta
             # condição for falsa, ficam com o valor da iteração anterior
             # (mesmo comportamento do Fortran original, preservado).
+            ff = 0.0                                                         # folha seca: tudo passa pelos estômatos
             if stcs[i] > 0.0:
                 ff = _fdiv(stcs[i], max_wets[i]) ** (2.0 / 3.0)
             elif stcl[i] > 0.0:
