@@ -1434,7 +1434,8 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
         peso = 0.65 * sigfhi[i]
         base = 1.0 - peso
         seco = base * (mixrf - mixra)
-        troca = lai[i] * cf * ful[i] * rhoaf / dense(wetbulba, 0.0, Phase.WATER)
+        # A água é por área de solo, como a chuva interceptada e o teto das raízes; os fluxos ef e chf, por área de dossel.
+        troca = state.sigfh * lai[i] * cf * ful[i] * rhoaf / dense(wetbulba, 0.0, Phase.WATER)
         neve = stcs[i] > EPS
         lamina, cap = (stcs[i], max_wets[i]) if neve else (stcl[i], max_wetl[i])
         if seco < 0.0:
@@ -1476,7 +1477,7 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
         ef[i] = _anint(ef[i], 20)
         defv[i] = _anint(defv[i], 20)
 
-        tot_ep = tot_ep + ef[i]
+        tot_ep = tot_ep + state.sigfh * ef[i]
 
         if abs(lai[i]) <= EPS:
             chf[i] = 0.0
@@ -1778,6 +1779,9 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
     # TR-04-25, eq. 2: entre o mínimo (coluna 3) e o máximo (coluna 2). O Fortran trocava as duas travas e dava sempre o mínimo.
     cmax, cmin = state.veg_prp[state.vegh_type, 2], state.veg_prp[state.vegh_type, 3]
     sigfh = max(cmin, min(cmax, cmax - (1.0 - ftg) * (cmax - cmin))) * 1e-2
+    # A fração da tabela não depende do LAI, e sem folhas o dossel continuava cobrindo o solo. A forma das gramíneas da
+    # mesma eq. 2 (Ramirez e Senarath) limita a cobertura; com os LAI da tabela (>= 1) ela não atua.
+    sigfh = min(sigfh, 1.0 - math.exp(-0.75 * laim))
     if season == state.iseason and abs(state.isigfh - SPFLAG) > EPS:
         sigfh = state.isigfh
     if abs(state.isigfh - SPFLAG) > EPS and (sigfh > state.isigfh and state.iseason >= season):
@@ -1810,8 +1814,9 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
         dzveg1[i] = _anint(dzveg1[i], 20)
         if dzveg1[i] <= EPS:
             dzflag = 1
-        sai[i] = state.veg_prp[state.vegh_type, 7] * (1.0 - state.laif[i])
-        sai[i] = _anint(sai[i], 20)
+        # TR-04-25, eq. 52: só as folhas interceptam a radiação. O Fortran somava aqui veg_prp(7)·(1 − laif), e a coluna 7
+        # é a lâmina máxima (mm), não o SAI: sem folhas, esses caules absorviam radiação sem trocar calor com o ar.
+        sai[i] = 0.0
 
     if ncsnow != 0:
         # determina o material da superfície (solo) e ajusta parâmetros
@@ -1925,15 +1930,21 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
         state.stor[i + NCLAYERS] = state.storcs[i]
 
     # usa efeitos calculados do dossel p/ estimar temp. do ar, solar, IR, vento
+    # O dossel cobre a fração sigma_c do solo; o resto recebe o tempo sem dossel (a mesma ponderação da rasteira, TR-04-25,
+    # eqs. 1 e 11; BATS 1e, NCAR/TN-387, eq. 48). O Fortran punha o solo inteiro debaixo do dossel. A rasteira continua sob
+    # o dossel (TR-04-25, seção 3) e no aberto.
+    aberto = 1.0 - state.sigfh
+    aground = aberto + state.sigfh * aground
+    bgr = aberto * lw + state.sigfh * bgr
     state.dmet1[state.iw, 1] = aground * glb                                     # solar total acima do dossel (W/m^2)
     if state.dmet1[state.iw, 1] < 1e-2:
         state.dmet1[state.iw, 1] = 0.0
     state.dmet1[state.iw, 2] = bgr                                               # IR acima do dossel (W/m^2)
 
     if ncsnow != 0:
-        state.dmet1[state.iw, 3] = ful[ncsnow]                                   # vento acima do dossel (m/s)
+        state.dmet1[state.iw, 3] = aberto * fmu + state.sigfh * ful[ncsnow]      # vento no solo (m/s)
         state.dmet1[state.iw, 4] = tai[ncsnow] + TREF                         # temp. do ar acima do dossel (K)
-        state.dmet1[state.iw, 5] = rh_prof[ncsnow]                               # umidade relativa acima do dossel (%)
+        state.dmet1[state.iw, 5] = aberto * rh + state.sigfh * rh_prof[ncsnow]   # umidade relativa no solo (%)
 
     state.dmet1[state.iw, 6] = rain
     state.dmet1[state.iw, 7] = snow

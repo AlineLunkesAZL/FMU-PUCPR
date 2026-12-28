@@ -68,15 +68,16 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    mais (0,32 contra 0,076), pelo caso 11 e pelo teto t1 <= 1 da espessura óptica de cada camada
    (gap_prob), que não aparecia porque G estava baixo (Etapa 6). Corrigidos os dois: passa.
 15 a 17. Casos-limite do dossel, 24 h, no nó de cima do solo, com folga de 0,5 K. Mudam a tabela
-   de vegetação (veg_prp) depois de veg_proph. A mista é empilhada (Etapa 1: o dossel por cima
-   da rasteira, e a fração do dossel, sigfh, não entra na radiação), então:
+   de vegetação (veg_prp) depois de veg_proph. A mista é empilhada (TR-04-25, seção 3: a rasteira
+   por baixo do dossel), então:
    15. a alta com LAI 1e-3 deve tender ao solo sem vegetação;
    16. a mista com fração de alta 0 deve ser igual à rasteira;
    17. a mista com fração de alta 1 é comparada com a alta também com fração 1: numa mistura de
        áreas seriam iguais; na montagem empilhada, a diferença é a rasteira sob o dossel.
-   FALHAS ESPERADAS: 7,3, 16,7 e 8,5 K (medido na Fase 4). Com LAI ou fração 0
-   o dossel continua ligado: perde o calor sensível e o latente, que escalam com eles, mas continua
-   irradiando e esfria sem limite (Etapa 6).
+   Davam 7,3, 16,7 e 8,5 K (Fase 4): com LAI ou fração 0 o dossel continuava ligado, irradiando
+   sem trocar calor (Etapa 6). Os casos 15 e 16 passam desde a Fase 5: o que chega ao solo é ponderado pela
+   fração do dossel, e a fração some com as folhas. FALHA ESPERADA no 17, 3,9 K: ele supõe a
+   mistura por áreas, e com a rasteira sob o dossel a diferença é o efeito dela no solo.
 
 18. Camada-limite das folhas do dossel. A resistência 1/(cf·U) deve ficar em dezenas de s/m. O
    canopy_moist usava cf = 1 + 0,3/U, sem o 0,01 do coeficiente de Deardorff (1978; TR-04-25,
@@ -1485,7 +1486,8 @@ def teste_raizes_da_alta():
     def cm(state, *a):
         seca = max(float(v) for v in state.storcl) <= 0.0
         r = orig(state, *a)
-        dossel = -sum(float(v) for v in r[5][1:4]) / 1000.0           # evaporação das três camadas (kg/m²s -> m/s de água)
+        # evaporação das três camadas: kg/m²s por área de dossel -> m/s de água por área de solo, como etrh e trmhm
+        dossel = -sum(float(v) for v in r[5][1:4]) / 1000.0 * float(state.sigfh)
         if seca and dossel > 1e-9:
             razoes.append(float(getattr(state, "etrh", 0.0)) / min(dossel, float(state.trmhm)))
         return r
@@ -1580,8 +1582,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("12 conservação da radiação no dossel", teste_conservacao_radiacao_dossel, True),
           ("13 ar no dossel", teste_ar_no_dossel, True),
           ("14 Beer-Lambert da difusa", teste_beer_lambert_difusa, True),
-          ("15 limite LAI → 0", teste_limite_lai0, False),
-          ("16 limite fração de alta 0", teste_limite_fracao0, False),
+          ("15 limite LAI → 0", teste_limite_lai0, True),
+          ("16 limite fração de alta 0", teste_limite_fracao0, True),
           ("17 limite fração de alta 1", teste_limite_fracao1, False),
           ("18 camada-limite da folha do dossel", teste_camada_limite_folha, True),
           ("19 estômatos da rasteira", teste_estomatos_rasteira, True),
