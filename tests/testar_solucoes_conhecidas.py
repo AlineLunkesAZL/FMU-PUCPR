@@ -78,16 +78,15 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    o dossel continua ligado: perde o calor sensível e o latente, que escalam com eles, mas continua
    irradiando e esfria sem limite (Etapa 6).
 
-18. Camada-limite das folhas do dossel. canopy_moist (module_canopy.py:1395) usa
-   cf = 1 + 0,3/U, sem o 0,01 do coeficiente de Deardorff (1978), Cf = 0,01·(1 + 0,3/U), que
-   module_lowveg.py:242 tem. A resistência 1/(cf·U) deve ficar em dezenas de s/m. FALHA
-   ESPERADA: fica entre 0,25 e 3 s/m, e o coeficiente de calor sensível da folhagem chega a
-   ~3000 W/m²K (Etapa 7 do pente fino).
+18. Camada-limite das folhas do dossel. A resistência 1/(cf·U) deve ficar em dezenas de s/m. O
+   canopy_moist usava cf = 1 + 0,3/U, sem o 0,01 do coeficiente de Deardorff (1978; TR-04-25,
+   eq. 10): ficava entre 0,25 e 3 s/m (Etapa 7). Passa desde a Fase 5, junto com a emissão de
+   onda longa das camadas (caso 50).
 19. Estômatos da rasteira (caso B). A resistência estomática não pode ficar abaixo de
    rsmin/LAI. O lowveg_met comparava a umidade das raízes, ponderada por rk, com a soma do ponto
    de murcha e da capacidade de campo de todos os nós, sem peso; f2 ficava 0, e com f2 = 0 a
    resistência ficava em 0 (estômatos abertos ao máximo), onde o IFS a leva ao infinito (Etapa 7).
-   Passa desde a Fase 3. O dossel ainda usa a conta antiga (canopy_moist em module_canopy.py).
+   Passa desde a Fase 3; o dossel, desde a Fase 5 (caso 49).
 20. Folha seca do dossel mais quente que o ar: sem orvalho possível, ela não pode receber calor
    latente. O canopy_moist calculava o fluxo como (q_af − rpp·q_sat); com rpp = 0 sobrava q_af, e a
    folha recebia condensação do ar sem limite, até 8·10⁴ W/m² (Etapa 7). Passa desde a Fase 5, com
@@ -839,6 +838,51 @@ def teste_estomatos_dossel():
         "murcha (limite 100 vezes a do saturado)")
 
 
+def _dossel_na_hora(tabela, registro_met, t_solo, camadas=None):
+    """Uma chamada de canopy_met na alta: temperatura das camadas (°C), dmet1 do registro (o que chega ao solo) e o estado."""
+    import fasst.initsurface as ins
+    from fasst.fasst_step import CanopyLayer, HighVegetation
+    p = parametros("B")
+    p.low_veg = LowVegetation(0)
+    p.high_veg = HighVegetation(3, canopy_height_m=999.0, density=999.0, layers=camadas or [CanopyLayer() for _ in range(3)])
+    p.initial_temperatures = [(0.0, t_solo), (2.0, t_solo)]
+    vp0, cm0, saida = ins.veg_proph, fm.canopy_met, []
+
+    def vp(state, *a):
+        vp0(state, *a)
+        for col, val in tabela.items():
+            state.veg_prp[state.vegh_type, col] = val
+
+    def cm(state, *a):
+        cm0(state, *a)
+        saida.append(([float(state.canopy_temp[i, state.iw]) - TREF for i in (1, 2, 3)],
+                      [float(v) for v in state.dmet1[state.iw]], state))
+
+    ins.veg_proph, fm.canopy_met = vp, cm
+    try:
+        FasstStep(p, registro_met).step(None)
+    finally:
+        ins.veg_proph, fm.canopy_met = vp0, cm0
+    return saida[0]
+
+
+def teste_onda_longa_dossel():
+    """Lei de Kirchhoff e conservação. Céu, ar saturado e solo a 0 °C: as folhas ficam a 0 °C e o solo recebe σT⁴, com qualquer
+    LAI. E a camada sem folha (LAI 1e-3, sem caule) não emite: o solo recebe a onda longa do céu frio."""
+    from fasst.constants import SIGMA as SB
+    corpo_negro = SB * TREF ** 4
+    piores = []
+    for lai in (1e-3, 1.0, 6.0):
+        x, d, _ = _dossel_na_hora({5: lai, 6: lai}, forcante(0, 0.0, rh=100.0, eps_ceu=SB / SIGMA), 0.0)
+        piores.append((lai, max(map(abs, x)), d[2] - corpo_negro))
+    ralo = {5: 1e-3, 6: 1e-3, 7: 0.0, 8: 0.0}
+    _, d, _ = _dossel_na_hora(ralo, forcante(0, 0.0, rh=100.0, eps_ceu=0.7), 0.0)
+    sobra = d[2] - 0.7 * SIGMA * TREF ** 4
+    ok = all(dt <= 0.05 and abs(q) <= 1.0 for _, dt, q in piores) and abs(sobra) <= 1.0
+    return ok, ("tudo a 0 °C: " + "; ".join(f"LAI {lai:g}: folha a até {dt:.2f} K e solo com {q:+.1f} W/m²" for lai, dt, q in piores)
+                + f" (limites 0,05 K e 1 W/m²); sem folhas, sob céu frio, o solo recebe {sobra:+.1f} W/m² além do céu (limite 1)")
+
+
 def teste_folha_fechada_dossel():
     # Folha mais quente que o ar (que não passa da saturação) não recebe orvalho, com os estômatos abertos ou fechados.
     le = [float(r[5][i]) * 2.45e6 for x, tai, r in _alta_sondada(56) for i in (1, 2, 3)
@@ -1460,7 +1504,7 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("15 limite LAI → 0", teste_limite_lai0, False),
           ("16 limite fração de alta 0", teste_limite_fracao0, False),
           ("17 limite fração de alta 1", teste_limite_fracao1, False),
-          ("18 camada-limite da folha do dossel", teste_camada_limite_folha, False),
+          ("18 camada-limite da folha do dossel", teste_camada_limite_folha, True),
           ("19 estômatos da rasteira", teste_estomatos_rasteira, True),
           ("20 folha fechada do dossel", teste_folha_fechada_dossel, True),
           ("21 folha fechada da rasteira", teste_folha_fechada_rasteira, True),
@@ -1491,7 +1535,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("46 degelo no solo cheio", teste_degelo_no_solo_cheio, True),
           ("47 chuva abaixo da condutividade saturada", teste_chuva_abaixo_de_ks, True),
           ("48 camadas em série", teste_camadas_em_serie, True),
-          ("49 estômatos do dossel", teste_estomatos_dossel, True)]
+          ("49 estômatos do dossel", teste_estomatos_dossel, True),
+          ("50 onda longa do dossel", teste_onda_longa_dossel, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

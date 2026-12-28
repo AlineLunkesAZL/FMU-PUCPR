@@ -61,8 +61,7 @@ arquivos que o driver abre em `state.unit31/32/33`.
 As 7 variáveis `save::` de `canopy_met` (x, epsc, rho, clump, tau, alp,
 psi), que precisam persistir entre chamadas sucessivas, formam o
 dataclass :class:`CanopySavedState`, passado explicitamente e mutado
-in-place. `NC`, `NC2` e `NPSI` (tamanhos de alocação dos arrays de camada
-e da matriz de fator de forma) são derivados do maior índice de fato
+in-place. `NC` e `NPSI` (tamanhos de alocação dos arrays de camada) são derivados do maior índice de fato
 usado em cada família de array, com `NCLAYERS=3` fixo.
 
 Indexação 1-based com folga no índice 0: todo array cujo índice Fortran é
@@ -97,7 +96,7 @@ numérico do modelo:
 
 Outros pontos de atenção (não são bugs): o caso de biome_source não reconhecido em veg_proph; o
 idioma de arredondamento com expoente variável (k=20/15/10/5 conforme o
-ponto do código); o dimensionamento dinâmico de Sij/Wir/Fijr em scalc_2a
+ponto do código); o dimensionamento dinâmico de Sij/Lij/Fijr em scalc_2a
 a partir do parâmetro num_layers recebido (não de uma constante fixa); e
 a coincidência de nome entre o parâmetro ``sigfh`` de qfunc e o estado
 global ``state.sigfh`` (são variáveis diferentes).
@@ -120,15 +119,14 @@ from .module_lowveg import _list_items
 __all__ = [
     "CanopySavedState", "canopy_met", "canopy_prop", "canopy_moist",
     "roughness", "windprofile", "scalc_2a", "kernal", "leaf_slope",
-    "mean_proj", "gap_prob", "fmatrix", "smatrix", "radiosity", "feval",
+    "mean_proj", "gap_prob", "fmatrix", "fmatrix_ol", "smatrix", "onda_longa", "radiosity", "feval",
     "bfunc", "qfunc", "output", "solve", "matinv", "ludcmp", "lubksb",
     "veg_proph",
 ]
 
-# Tamanhos de alocação (ver docstring do módulo, "NC, NC2, NPSI") -- maior
+# Tamanhos de alocação (ver docstring do módulo, "NC, NPSI") -- maior
 # índice de fato usado em cada família de array, com folga de índice 0.
 NC = NCLAYERS + 3     # epsc, alp, rho, tau, clump, x, sabs, a, lai, ful, ... (até nclayers+1/+2)
-NC2 = NCLAYERS + 3    # Sij, Wir (pré-alocação; scalc_2a devolve o tamanho exato)
 NPSI = NCLAYERS + 3   # psi (usa até nclayers+1)
 
 _log = logging.getLogger("fasst")
@@ -814,6 +812,52 @@ def fmatrix(num_layers, max_thetar, nthetar, po):
 
 
 # ---------------------------------------------------------------------------
+# fmatrix_ol -- fração trocada entre cada par de céu, camadas e solo, para a onda longa (não está no Fortran)
+# ---------------------------------------------------------------------------
+def fmatrix_ol(num_layers, nthetar, po):
+    """
+    Fração da radiação trocada entre os corpos i e j (1 = céu, 2..n+1 = camadas, n+2 = solo) por área de solo, em
+    cada direção: (1 − Pi)·(1 − Pj)·∏P das camadas entre eles, com P = 0 no céu e no solo.
+
+    TR-04-25, eqs. 49 e 50: a camada emite para o céu e para o solo na proporção (1 − P) que intercepta. Sij serve
+    para a radiação espalhada (a fonte é o que a camada interceptou), e usada na emissão fazia a camada irradiar
+    2·σT⁴ com qualquer LAI. Simétrica: com tudo na mesma temperatura a troca é nula (lei de Kirchhoff).
+    """
+    F = np.zeros((num_layers + 3, num_layers + 3, len(po[1])))
+    for r in range(1, nthetar + 2):
+        p = [0.0, 0.0] + [float(po[k, r]) for k in range(1, num_layers + 1)] + [0.0]
+        for i in range(1, num_layers + 3):
+            for j in range(i + 1, num_layers + 3):
+                F[i, j, r] = F[j, i, r] = (1.0 - p[i]) * (1.0 - p[j]) * math.prod(p[i + 1:j])
+    return F
+
+
+def onda_longa(Lij, epsc):
+    """
+    Matriz Eij de onda longa líquida: E[i, j]·σ·Tj⁴ é o que a camada i ganha (já sem o que ela emite), ou o que o solo
+    recebe, por causa do corpo j. Lij vem de fmatrix_ol integrada; o céu e o solo entram como corpos negros com a
+    radiosidade que têm (bta e btg).
+
+    A folha absorve com a emissividade dela (TR-04-25, p. 23; CLM 4.0, NCAR/TN-478, seção 4.2) e reflete o resto, que
+    segue trocando entre as camadas, como a série de reflexões da rasteira (TR-04-25, eqs. 4 a 6). O Fortran usava na
+    absorção o coeficiente de onda curta `alp` (0,04 a 0,26; TR-04-25, p. 30).
+    """
+    n = len(Lij) - 1                                     # índice do solo
+    L = Lij[1:, 1:]
+    eps = np.array([1.0] + [float(e) for e in epsc[1:n - 1]] + [1.0])
+    saida = L.sum(axis=1)                                # o que cada camada trocaria se fosse negra (as duas faces)
+    folhas = slice(1, n - 1)
+    A, B = np.eye(n), np.eye(n)
+    A[folhas] = (np.diag(np.where(saida > 0.0, saida, 1.0)) - (1.0 - eps)[:, None] * L)[folhas]
+    B[folhas] = np.diag(eps * saida)[folhas]
+    J = np.linalg.solve(A, B)                            # radiosidade de cada corpo por unidade de σT⁴
+    E = np.zeros_like(Lij)
+    E[1:, 1:] = L @ J
+    E[2:n, 1:] -= saida[folhas][:, None] * J[folhas]
+    return E
+
+
+# ---------------------------------------------------------------------------
 # 12/22  smatrix -- integra Fijr sobre os angulos de visao -> Sij
 # ---------------------------------------------------------------------------
 def smatrix(num_layers, max_thetar, nthetar, sinr, cosr, Fijr):
@@ -826,7 +870,8 @@ def smatrix(num_layers, max_thetar, nthetar, sinr, cosr, Fijr):
     Sij = np.zeros((num_layers + 3, num_layers + 3))
     integrand = np.zeros((num_layers + 3, num_layers + 3, max_thetar + 1))
 
-    h = 1.0 / nthetar
+    # a integral de 2·sen·cos no hemisfério vale 1; o trapézio com 9 intervalos dava 0,99 e perdia 1 % da radiação
+    peso = 0.5 * (sinr[1] * cosr[1] + sinr[nthetar + 1] * cosr[nthetar + 1]) + sum(sinr[r] * cosr[r] for r in range(2, nthetar + 1))
     for i in range(1, num_layers + 3):
         for j in range(1, num_layers + 3):
             for r in range(1, nthetar + 2):
@@ -837,7 +882,7 @@ def smatrix(num_layers, max_thetar, nthetar, sinr, cosr, Fijr):
             sumf = 0.0
             for r in range(2, nthetar + 1):
                 sumf = sumf + integrand[i, j, r]                          # integração sem os pontos extremos
-            Sij[i, j] = PI * h * (0.5 * (integrand[i, j, 1] + integrand[i, j, nthetar + 1]) + sumf)
+            Sij[i, j] = (0.5 * (integrand[i, j, 1] + integrand[i, j, nthetar + 1]) + sumf) / peso
             Sij[i, j] = _anint(Sij[i, j], 20)
 
     # fmatrix grava Fijr[fonte, destino] (a linha do céu soma 1, a de cada camada 2: as duas faces),
@@ -847,26 +892,25 @@ def smatrix(num_layers, max_thetar, nthetar, sinr, cosr, Fijr):
 
 
 # ---------------------------------------------------------------------------
-# 6/22  scalc_2a -- orquestra o calculo da matriz de fatores de forma Sij e Wir
+# 6/22  scalc_2a -- orquestra o calculo das matrizes de fatores de forma Sij (onda curta) e Lij (onda longa)
 # ---------------------------------------------------------------------------
 def scalc_2a(num_layers, max_thetar, n_thetar, n_thetak, foliage_type, lai, sai, clump):
     """
-    Monta a matriz de fatores de forma/visão Sij e os fatores de visão do
-    dossel Wir, a partir da distribuição de ângulos foliares e das
-    probabilidades de intervalo (gap probabilities) por camada.
+    Monta as matrizes de fatores de forma/visão Sij (espalhamento da onda
+    curta) e Lij (troca de onda longa, ver fmatrix_ol), a partir da
+    distribuição de ângulos foliares e das probabilidades de intervalo (gap
+    probabilities) por camada. O Wir que o Fortran devolvia não era usado.
 
     Tradução literal de scalc_2a (module_canopy.F90, linhas 1448-1520).
     Chama kernal, leaf_slope, mean_proj, gap_prob, fmatrix e smatrix.
 
-    doc ponto 7: Sij/Wir/Fijr são dimensionados aqui a partir do parâmetro
+    doc ponto 7: Sij/Lij/Fijr são dimensionados aqui a partir do parâmetro
     num_layers recebido nesta chamada (na prática, ncsnow — que pode ser
     menor que nclayers quando neve/gelo cobrem camadas do dossel), não a
     partir de uma constante fixa do módulo. Replica o dimensionamento
     assumido (assumed-size) do Fortran.
     """
     max_thetak = 30
-
-    Wir = np.zeros((num_layers + 3, max_thetar + 1))
 
     # *** núcleo p/ projeção média (por camada) da distrib. de ângulos foliares
     thetar, sinr, cosr, thetak, fk = kernal(max_thetar, max_thetak, n_thetar, n_thetak)
@@ -883,15 +927,11 @@ def scalc_2a(num_layers, max_thetar, n_thetar, n_thetak, foliage_type, lai, sai,
     # *** Fijr
     Fijr = fmatrix(num_layers, max_thetar, n_thetar, po)
 
-    # *** extrai os fatores de visão do dossel, Wir, da primeira linha de Fijr
-    for j in range(1, num_layers + 3):
-        for r in range(1, n_thetar + 2):
-            Wir[j, r] = _anint(Fijr[1, j, r], 20)
-
-    # *** Sij
+    # *** Sij e Lij
     Sij = smatrix(num_layers, max_thetar, n_thetar, sinr, cosr, Fijr)
+    Lij = smatrix(num_layers, max_thetar, n_thetar, sinr, cosr, fmatrix_ol(num_layers, n_thetar, po))
 
-    return Sij, Wir
+    return Sij, Lij
 
 
 # ---------------------------------------------------------------------------
@@ -1387,12 +1427,13 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
         rhoaf = _anint(rhoaf, 20)
 
         if ful[i] > EPS:
-            cf = 1.0 + 0.3 / ful[i]                                          # coef. de transf. em bloco
+            cf = 0.01 * (1.0 + 0.3 / ful[i])                                 # Deardorff (1978); TR-04-25, eq. 10
             ra[i] = 1.0 / (cf * ful[i])                                      # resist. atmosférica (s/m)
         else:
             cf = 0.0
             ra[i] = 0.0
-        cf = _anint(state.sigfh * cf, 20)
+        # TR-04-25, eqs. 10 e 60: sem o 0,01 a troca saía 100 vezes maior, e sigma_c não entra em cf (como na rasteira).
+        cf = _anint(cf, 20)
         ra[i] = _anint(ra[i], 20)
 
         # Latente da folha (TR-04-25, eqs. 64 e 65; mesma conta de module_lowveg): rpp·(q_af − q_sat). O Fortran usava
@@ -1520,7 +1561,7 @@ def qfunc(xi, chfi, sigfh, taii):
 # ---------------------------------------------------------------------------
 # 14/22  feval -- monta o residuo (fx) e a jacobiana (dfx) do balanco de energia por camada
 # ---------------------------------------------------------------------------
-def feval(num_layers, icall, Sij, x, epsc, alp, bta, btg, a, ef, defv, chf,
+def feval(num_layers, Eij, x, bta, btg, a, ef, defv, chf,
           sigfhi, tai, pheat, dpheat):
     """
     Monta o vetor de resíduos do balanço de energia (fx) e sua matriz
@@ -1530,13 +1571,9 @@ def feval(num_layers, icall, Sij, x, epsc, alp, bta, btg, a, ef, defv, chf,
     são positivos para fluxo entrando no dossel; LE, H são positivos para
     fluxo saindo do dossel.
 
-    Tradução literal de feval (module_canopy.F90, linhas 2129-2233).
+    Traduzido de feval (module_canopy.F90, linhas 2129-2233), com a onda longa
+    de `onda_longa` (Eij) no lugar de alp·Sij e da emissão fixa de 2·εσT⁴.
     """
-    lecan = 0.0
-    lwabs = 0.0
-    lwemit = 0.0
-
-    two_fac = np.zeros(num_layers + 1)
     drx = np.zeros(num_layers + 1)
     dbx = np.zeros(num_layers + 1)
     dqx = np.zeros(num_layers + 1)
@@ -1548,7 +1585,7 @@ def feval(num_layers, icall, Sij, x, epsc, alp, bta, btg, a, ef, defv, chf,
 
     for i in range(1, num_layers + 1):
         # escala H e LE pelo LAI
-        bx[i], dbx[i] = bfunc(epsc[i], x[i])
+        bx[i], dbx[i] = bfunc(1.0, x[i])                                 # a emissividade está em Eij
         qx[i], dqx[i] = qfunc(x[i], chf[i], sigfhi[i], tai[i])
 
         lhevap = 2500775.6 - 2369.729 * tai[i]                           # J/kg = (m/s)^2
@@ -1556,66 +1593,37 @@ def feval(num_layers, icall, Sij, x, epsc, alp, bta, btg, a, ef, defv, chf,
         drx[i] = _anint(defv[i] * lhevap, 20)
 
     for il in range(1, num_layers + 1):
-        lw_abs = 0.0
-        lecan = lecan + rx[il]
+        lw = bta * Eij[il + 1, 1] + btg * Eij[il + 1, num_layers + 2]
         for j in range(1, num_layers + 1):
-            lw_abs = lw_abs + bx[j] * Sij[il + 1, j + 1]
-            two_fac[il] = two_fac[il] + Sij[j + 1, il + 1]
-        two_fac[il] = two_fac[il] + Sij[1, il + 1] + Sij[num_layers + 2, il + 1]  # deveria ser exatamente 2.0
+            lw = lw + bx[j] * Eij[il + 1, j + 1]
 
-        fx[il] = (alp[il] * SIGMA * (bta * Sij[il + 1, 1] + lw_abs + btg * Sij[il + 1, num_layers + 2])
-                  - two_fac[il] * SIGMA * bx[il]
-                  + a[il] + qx[il] + rx[il] + pheat[il])
+        fx[il] = SIGMA * lw + a[il] + qx[il] + rx[il] + pheat[il]
         fx[il] = _anint(fx[il], 20)
-
-        if icall == 1:
-            lwabs = lwabs + alp[il] * SIGMA * (bta * Sij[il + 1, 1] + lw_abs + btg * Sij[il + 1, num_layers + 2])
-            lwemit = lwemit + two_fac[il] * SIGMA * bx[il]
 
     for il in range(1, num_layers + 1):
         for j in range(1, num_layers + 1):
+            dfx[il, j] = SIGMA * dbx[j] * Eij[il + 1, j + 1]
             if j == il:
-                dfx[il, j] = (alp[il] * SIGMA * dbx[il] * Sij[il + 1, j + 1]
-                              - two_fac[il] * SIGMA * dbx[il] + dqx[il] + drx[il] + dpheat[il])
-            else:
-                dfx[il, j] = alp[il] * SIGMA * dbx[j] * Sij[il + 1, j + 1]
+                dfx[il, j] += dqx[il] + drx[il] + dpheat[il]
             dfx[il, j] = _anint(dfx[il, j], 20)
 
     return bx, qx, rx, fx, dfx
 
 
 # ---------------------------------------------------------------------------
-# 17/22  output -- fluxos de onda longa ceu/dossel/solo; energia total que chega ao solo (bgr)
+# 17/22  output -- energia total de onda longa que chega ao solo (bgr)
 # ---------------------------------------------------------------------------
-def output(num_layers, Sij, bx, btg, bta):
+def output(num_layers, Eij, bx, btg, bta):
     """
-    Fluxos de onda longa trocados entre céu, camadas foliares e solo (para
-    diagnóstico/saída) e a energia total de onda longa que chega ao solo (bgr).
-
-    Tradução literal de output (module_canopy.F90, linhas 2323-2391).
-    Nota: na matriz Sij, o índice num_layers+2 é o solo e o índice 1 é o céu
-    (camada 2 é o topo do dossel); nos demais arrays, num_layers+1 é o solo.
+    Energia total de onda longa que chega ao solo (bgr; TR-04-25, eq. 57), do
+    céu, das camadas e do próprio solo refletida pelas folhas. Os fluxos por
+    par que o Fortran também calculava (linhas 2323-2391) não eram usados.
     """
-    bx_tognd = np.zeros(num_layers + 1)
-    bx_fromgnd = np.zeros(num_layers + 1)
-    bx_tosky = np.zeros(num_layers + 2)
-    bx_fromsky = np.zeros(num_layers + 2)
-
-    bgr = 0.0
-
+    solo = num_layers + 2
+    bgr = bta * Eij[solo, 1] + btg * Eij[solo, solo]
     for i in range(1, num_layers + 1):
-        bx_tosky[i] = SIGMA * bx[i] * Sij[1, i + 1]                   # da camada i para o céu
-        bx_tognd[i] = SIGMA * bx[i] * Sij[num_layers + 2, i + 1]      # da camada i para o solo
-        bgr = bgr + bx_tognd[i]
-        bx_fromsky[i] = SIGMA * bta * Sij[i + 1, 1]                   # do céu para a camada i
-        bx_fromgnd[i] = SIGMA * btg * Sij[i + 1, num_layers + 2]      # do solo para a camada i
-
-    bx_tosky[num_layers + 1] = SIGMA * btg * Sij[1, num_layers + 2]           # do solo para o céu
-    bx_fromsky[num_layers + 1] = SIGMA * bta * Sij[num_layers + 2, 1]         # do céu para o solo
-    bgr = bgr + bx_fromsky[num_layers + 1]                               # total que chega ao solo
-    bgr = _anint(bgr, 20)
-
-    return bgr
+        bgr = bgr + bx[i] * Eij[solo, i + 1]
+    return _anint(SIGMA * bgr, 20)
 
 
 # ---------------------------------------------------------------------------
@@ -1646,7 +1654,6 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
     # ---- variáveis locais (zeradas a cada chamada, como no Fortran) -------
     iterations = 0
     ncsnow = 0
-    icall = 1
     ll = 0
     dzflag = 0
     zos = 0.0
@@ -1704,8 +1711,6 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
     xco = np.zeros(NC)
     stcl = np.zeros(NC)
     stcs = np.zeros(NC)
-    Sij = np.zeros((NC2, NC2))
-    Wir = np.zeros((NC2, MAX_THETAR + 1))
     bx = np.zeros(NC)
 
     ttemp = state.toptemp
@@ -1833,7 +1838,8 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
         psi[ncsnow + 1] = (1.0 - state.sigfl) * psi[NCLAYERS + 1] + state.sigfl * state.albf   # albedo da superfície
         epstg = state.emis                                                     # emissividade da superfície
 
-        Sij, Wir = scalc_2a(ncsnow, MAX_THETAR, N_THETAR, N_THETAK, foliage_type, lai, sai, clump)
+        Sij, Lij = scalc_2a(ncsnow, MAX_THETAR, N_THETAR, N_THETAK, foliage_type, lai, sai, clump)
+        Eij = onda_longa(Lij[:ncsnow + 3, :ncsnow + 3], epsc[:ncsnow + 1])
 
         # desloc. altura e comprimento de rugosidade do dossel
         sum_lai = sum(lai[1:ncsnow + 1])
@@ -1872,7 +1878,7 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
                 state, ncsnow, lai, x, ful, rh_prof, tai)
 
             bx, qx, rx, fx, dfx = feval(
-                ncsnow, icall, Sij, x, epsc, alp, bta, btg, a, ef, defv, chf,
+                ncsnow, Eij, x, bta, btg, a, ef, defv, chf,
                 sigfhi, tai, pheat, dpheat)
 
             dx = solve(ncsnow, fx, dfx)
@@ -1904,11 +1910,10 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
             state.error_type = 2
 
         bx, qx, rx, fx, dfx = feval(
-            ncsnow, icall, Sij, x, epsc, alp, bta, btg, a, ef, defv, chf,
+            ncsnow, Eij, x, bta, btg, a, ef, defv, chf,
             sigfhi, tai, pheat, dpheat)
 
-        icall = 0
-        bgr = output(ncsnow, Sij, bx, btg, bta)
+        bgr = output(ncsnow, Eij, bx, btg, bta)
 
     if ncsnow < NCLAYERS:
         if ncsnow == 0:
