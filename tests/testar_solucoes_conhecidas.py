@@ -45,14 +45,11 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    0,45·Δz²·ρc/k, e o subpasso deve ficar abaixo do menor deles. Passa desde a
    correção D1 (o piso de 300 s saiu).
 
-9. Evaporação do solo sob a rasteira. A água que sai pelo topo do solo (qtopv) tem de
-   corresponder ao latente que o solo perde, LEg/(ρ_água·L). FALHA ESPERADA: qtopv é limitado
-   por qv_max (new_profile.py:1501-1526), que só usa a condutividade do vapor (kvhtop ~ 1e-15
-   m/s), e fica em ~1e-15 m/s: o solo perde a energia sem perder a água (Etapa 5 do pente fino).
-10. Interceptação da chuva pela rasteira. module_lowveg.py:348 soma à lâmina (m) a taxa de chuva
-   (m/s), sem multiplicar pelo subpasso. FALHA ESPERADA: a lâmina fica centenas de vezes menor
-   que a fração interceptada da chuva do subpasso; abaixo de 1e-6 m, module_lowveg.py:407 a zera
-   (Etapa 5).
+9. Evaporação do solo (caso A). A água que passa pelo topo (qtopv) tem de ser a do latente do solo,
+   LEg/(ρ_água·L), com o mesmo sinal, e tem de sair da coluna. O Fortran a limitava a ~1e-15 m/s
+   (qv_max, só com a condutividade do vapor) e trocava o sinal: evaporar punha água no solo.
+10. Interceptação da chuva pela rasteira. O Fortran somava à lâmina (m) a taxa de chuva (m/s) e zerava
+   o que ficasse abaixo de 1e-6 m. Corrigido (TR-04-25, eqs. 25 a 27): passa. Ver também 37 e 38.
 
 11. Projeção das folhas esféricas. Com a distribuição esférica de ângulos foliares, a projeção
    média vale G(θ) = 0,5 em qualquer direção (Ross, 1981). Dava 0,20, porque
@@ -127,6 +124,7 @@ import fasst.soil_tmp as stm  # noqa: E402
 from fasst.surfenergy import newdrag  # noqa: E402
 from fasst.constants import LHFUS, TREF  # noqa: E402
 from fasst.functions import Phase, thconds  # noqa: E402
+from fasst.indices import MetCol  # noqa: E402
 from fasst.fasst_step import FasstStep, LowVegetation  # noqa: E402
 
 SIGMA = 5.67e-8
@@ -507,9 +505,10 @@ def teste_beer_lambert_difusa():
 _LIMITES = {"lai0": {5: 1e-3, 6: 1e-3}, "f0": {2: 0.0, 3: 0.0}, "f1": {2: 100.0, 3: 100.0}}
 
 
-def _dossel(cenario, tabela=None, horas=24):
+def _dossel(cenario, tabela=None, horas=24, umidade=None):
     """Grtemp (°C) do caso B com o dossel da Etapa 1: alta (vegh 3, sem rasteira), mista (vegl 2 +
-    vegh 3) ou solonu (sem vegetação). `tabela` altera veg_prp do tipo alto depois de veg_proph."""
+    vegh 3) ou solonu (sem vegetação); outro nome, só a rasteira. `tabela` altera veg_prp do tipo alto depois
+    de veg_proph; `umidade` é a fração de saturação inicial da coluna."""
     import fasst.initsurface as ins
     from fasst.fasst_step import CanopyLayer, HighVegetation
     p = parametros("B")
@@ -517,6 +516,8 @@ def _dossel(cenario, tabela=None, horas=24):
         p.high_veg = HighVegetation(3, canopy_height_m=999.0, density=999.0, layers=[CanopyLayer() for _ in range(3)])
     if cenario in ("alta", "solonu"):
         p.low_veg = LowVegetation(0)
+    if umidade is not None:
+        p.initial_moistures = [(0.0, umidade), (2.0, umidade)]
     orig = ins.veg_proph
 
     def vp(state, *a):
@@ -575,42 +576,209 @@ def _rasteira_sondada(horas, sonda_se=None, sonda_fp=None, sonda_lv=None):
         npm.surfenergy, fm.flow_param, fm.lowveg_met = guardado
 
 
+def _solo_nu_grayling(ini, fim, sem_evaporar=False):
+    """Caso A de 0 a `fim` h. Da hora `ini` em diante soma, em mm: o latente do solo como água (evaporar < 0), a água de
+    qtopv e a de qtop. `sem_evaporar` zera qtopv. Devolve (somas, água da coluna no fim, modelo)."""
+    met = ler_met(MET)
+    m = FasstStep(parametros("A"), registro(met[0]))
+    som, sub = {}, [0, 0.0]
+    se, fp = npm.surfenergy, fm.flow_param
+
+    def _se(st, ii, *a, **k):
+        r = se(st, ii, *a, **k)
+        sub[:] = ii, r.lheatg * (r.mixraf - r.rhsurf * r.mixrgrs) / r.lh * st.deltat_fasst          # kg/m² = mm
+        return r
+
+    def _fp(st, isn, qtop, qtopv, *a, **k):
+        if sem_evaporar:
+            qtopv = 0.0
+        if isn == 1 and sub[0] >= 1 and k0[0] >= ini:
+            som[st.iw, sub[0]] = (sub[1], qtopv * st.deltat_fasst * 1e3, qtop * st.deltat_fasst * 1e3)       # vale a última chamada
+        return fp(st, isn, qtop, qtopv, *a, **k)
+
+    k0 = [0]
+    npm.surfenergy, fm.flow_param = _se, _fp
+    try:
+        for k in range(fim):
+            k0[0] = k
+            m.step(None if k == 0 else registro(met[k]))
+    finally:
+        npm.surfenergy, fm.flow_param = se, fp
+    st = m.state
+    agua = sum(float((st.soil_moist[i] + st.ice[i] * 0.917) * st.delzs[i]) for i in range(1, st.nnodes + 1)) * 1e3
+    m.pior_subpasso = max(abs(v[1] - v[0]) for v in som.values())                    # |água de qtopv − latente|, mm
+    return [sum(v[c] for v in som.values()) for c in range(3)], agua, m
+
+
 def teste_evaporacao_remove_agua():
-    le, qv = {}, {}
+    (le, qv, _), com, m = _solo_nu_grayling(0, 24)
+    sem = _solo_nu_grayling(0, 24, sem_evaporar=True)[1]
+    ok = le < -0.1 and abs(qv - le) <= 0.02 * abs(le) and abs((com - sem) - le) <= 0.1 * abs(le) and m.pior_subpasso <= 1e-5
+    return ok, (f"solo nu, 24 h: o latente equivale a {le:+.3f} mm; pelo topo passam {qv:+.3f} mm (qtopv, positivo entra); "
+                f"a coluna muda {com - sem:+.3f} mm por causa disso; num subpasso, o topo difere do latente em até "
+                f"{m.pior_subpasso:.1e} mm (limite 1e-5)")
 
-    def se(st, ii, fe):
-        le[(st.iw, ii)] = (fe.lheatg * (fe.mixraf - fe.rhsurf * fe.mixrgrs) / fe.lh, st.deltat_fasst)  # kg/m²s
-        return fe
 
-    def fp(st, isn, qtopv, out):
-        if isn != st.nnodes:                 # chamadas dos subpassos (a de isn = nnodes prepara qv_max)
-            qv[max(le)] = qtopv
-        return out
+def _solo_nu_sintetico(horas, temperaturas, ar, chuva):
+    """Solo nu a 40 % da saturação, com ar(k) em °C e chuva(k) em mm/h. Por hora: latente acumulado do solo (mm, evaporar < 0), erro
+    do balanço da água (coluna + poça + escoamento − chuva − latente − fundo, mm) e gelo no nó de cima. Conta desde a hora 1."""
+    p = parametros("A")
+    p.initial_temperatures = temperaturas
+    p.initial_moistures = [(0.0, 0.4), (2.0, 0.4)]
 
-    _rasteira_sondada(14, sonda_se=se, sonda_fp=fp)
-    energia = abs(sum(e * dt for e, dt in le.values()))                      # kg/m² = mm de água
-    agua = abs(sum(q * le[k][1] for k, q in qv.items())) * 1e3                # mm
-    ok = agua >= 0.5 * energia
-    return ok, (f"0 h a 14 h: o latente do solo equivale a {energia:.3f} mm de água; saem pelo topo "
-                f"{agua:.2e} mm (qtopv)")
+    def reg(k):
+        r = forcante(k, ar(k))
+        if chuva(k) > 0.0:
+            r["PREC"], r["PT"] = chuva(k), 2.0
+        return r
+
+    m = FasstStep(p, reg(0))
+    st, S, sub = m.state, {}, [0]
+    se, fp = npm.surfenergy, fm.flow_param
+
+    def _se(state, ii, *a, **k):
+        r = se(state, ii, *a, **k)
+        sub[0] = ii
+        if ii >= 1:
+            S["latente", ii] = r.lheatg * (r.mixraf - r.rhsurf * r.mixrgrs) / r.lh * state.deltat_fasst        # kg/m² = mm
+        return r
+
+    def _fp(state, isn, *a, **k):
+        r = fp(state, isn, *a, **k)
+        if isn == 1 and sub[0] >= 1:
+            S["fundo", sub[0]] = float(r[0]) * state.deltat_fasst * 1e3
+        return r
+
+    def agua():
+        return (sum(float((st.soil_moist[i] + st.ice[i] * RHO_GELO / 999.8) * st.delzs[i]) for i in range(1, st.nnodes + 1))
+                + float(st.hpond) + getattr(m.fm.profile, "escoamento", 0.0)) * 1e3
+
+    npm.surfenergy, fm.flow_param = _se, _fp
+    lat = entra = 0.0
+    saida = []
+    try:
+        for k in range(horas):
+            S.clear()
+            sub[0] = 0
+            m.step(None if k == 0 else reg(k))
+            if k == 0:
+                antes = agua()
+            else:
+                lat += sum(v for (c, _), v in S.items() if c == "latente")
+                entra += chuva(k) + sum(v for (c, _), v in S.items() if c == "fundo")
+            saida.append((lat, agua() - antes - entra - lat, float(st.ice[st.nnodes])))
+    finally:
+        npm.surfenergy, fm.flow_param = se, fp
+    return saida, m
+
+
+def teste_chuva_com_solo_cheio():
+    """Chuva de 11,15 mm na hora 51 do Grayling, com o nó de cima cheio no começo da hora: toda ela tem de entrar no solo, ficar na
+    poça ou escorrer. E 3 h de chuva sintética a 30 mm/h, acima da condutividade saturada (11,8 mm/h): tem de escorrer, sem perda."""
+    (_, _, entra), _, m = _solo_nu_grayling(48, 56)
+    met = ler_met(MET)
+    chuva = sum(met[k]["prec"] for k in range(48, 56))
+    poca, escorre = m.state.hpond * 1e3, getattr(m.fm.profile, "escoamento", 0.0) * 1e3
+    falta = chuva - entra - poca - escorre
+    h, forte = _solo_nu_sintetico(6, [(0.0, 15.0), (2.0, 15.0)], lambda k: 15.0, lambda k: 30.0 if 2 <= k < 5 else 0.0)
+    erro, corre = h[-1][1], getattr(forte.fm.profile, "escoamento", 0.0) * 1e3
+    ok = abs(falta) <= 0.01 * chuva and abs(erro) <= 0.45 and corre > 45.0
+    return ok, (f"48 a 56 h: chuva {chuva:.2f} = solo {entra:.2f} + poça {poca:.2f} + escoamento {escorre:.2f} mm; falta {falta:+.3f} mm "
+                f"(limite 1 %); chuva forte de 90 mm: escorrem {corre:.1f} mm (mínimo 45), erro {erro:+.3f} mm (limite 0,5 %)")
 
 
 def teste_interceptacao():
-    obs = {"stll": 0.0, "esperado": 0.0, "chuva": 0.0}
+    obs = {"stll": 0.0, "esperado": 0.0, "chuva": 0.0, "interc": 0.0}
 
     def lv(st, dmet):
         vt = st.vegl_type
-        frac = 1.0 - math.exp(-min(50.0, 0.5 * (st.lail + st.veg_prp[vt, 8])))
+        frac = st.sigfl * (1.0 - math.exp(-min(50.0, 0.5 * (st.lail + st.veg_prp[vt, 8]))))   # TR-04-25, eq. 26
         cap = float(st.veg_prp[vt, 7] * (st.lail + st.veg_prp[vt, 8])) * 1e-3          # max_wetl, m
-        p = float(dmet[5]) * st.deltat_fasst                                             # chuva do subpasso, m
+        p = float(st.met[st.iw, MetCol.PREC]) * 1e-3 / (st.timstep * 3600.0) * st.deltat_fasst   # chuva bruta, m
         obs["stll"] = max(obs["stll"], float(st.stll))
         obs["esperado"] = max(obs["esperado"], min(cap, frac * p))
         obs["chuva"] = max(obs["chuva"], p)
+        obs["interc"] = max(obs["interc"], float(getattr(st, "interc", 0.0)) * st.deltat_fasst)
 
     _rasteira_sondada(48, sonda_lv=lv)
-    ok = obs["stll"] >= 0.5 * obs["esperado"]
+    ok = obs["stll"] >= 10.0 * obs["esperado"] and abs(obs["interc"] - obs["esperado"]) <= 0.01 * obs["esperado"]   # acumula
     return ok, (f"0 h a 48 h: maior lâmina interceptada {obs['stll'] * 1e3:.4f} mm; com a chuva do subpasso "
-                f"(até {obs['chuva'] * 1e3:.3f} mm) o esperado seria {obs['esperado'] * 1e3:.4f} mm")
+                f"(até {obs['chuva'] * 1e3:.3f} mm) a eq. 26 dá {obs['esperado'] * 1e3:.4f} mm por subpasso "
+                f"e a folha retém {obs['interc'] * 1e3:.4f} mm (limite 1 %)")
+
+
+def _lamina_na_folha(lamina, horas):
+    """Caso B com `lamina` (m) posta na folha antes da hora 1. Devolve, da hora 1 em diante e em mm: chuva bruta,
+    água que entra no solo pela infiltração (qtop), água que a lâmina evapora, e as lâminas inicial e final."""
+    met = ler_met(MET)
+    m = FasstStep(parametros("B"), registro(met[0]))
+    m.step(None)
+    st = m.state
+    st.storll = lamina
+    q, ev, sub = {}, {}, [0]
+    se, fp = npm.surfenergy, fm.flow_param
+
+    def _se(s, ii, *a, **k):
+        r = se(s, ii, *a, **k)
+        sub[0] = ii
+        ev[(s.iw, ii)] = getattr(s, "evap_lamina", 0.0) * s.deltat_fasst
+        return r
+
+    def _fp(s, isn, qtop, *a, **k):
+        if isn == 1 and sub[0] >= 1:
+            q.setdefault((s.iw, sub[0]), qtop * s.deltat_fasst)   # a 1ª depois do surfenergy do subpasso
+        return fp(s, isn, qtop, *a, **k)
+
+    npm.surfenergy, fm.flow_param = _se, _fp
+    try:
+        for k in range(1, horas + 1):
+            m.step(registro(met[k]))
+    finally:
+        npm.surfenergy, fm.flow_param = se, fp
+    chuva = sum(met[k]["prec"] for k in range(1, horas + 1))
+    return chuva, sum(q.values()) * 1e3, sum(v for (_, ii), v in ev.items() if ii >= 1) * 1e3, lamina * 1e3, st.storll * 1e3
+
+
+def teste_balanco_da_lamina():
+    """TR-04-25, eqs. 25 e 38: chuva + lâmina inicial = água no solo + evaporação da lâmina + lâmina final. A lâmina
+    começa em 5 mm, acima da capacidade: o excesso goteja e tem de chegar inteiro ao solo."""
+    chuva, solo, evap, ini, fim = _lamina_na_folha(5e-3, 48)
+    erro = chuva + ini - solo - evap - fim
+    return abs(erro) <= 0.02 * (chuva + ini), (f"chuva {chuva:.2f} + lâmina inicial {ini:.2f} = solo {solo:.2f} + evaporação "
+                                               f"{evap:.2f} + lâmina final {fim:.2f} mm; sobra {erro:+.3f} mm (limite 2 %)")
+
+
+def teste_lamina_seca():
+    """TR-04-25, eq. 26: a parte molhada da folha evapora sem estômato, e com a energia da água que sai. Meia
+    capacidade de lâmina, numa hora com sol: o latente da folha é o que a lâmina perde mais o que vem das raízes."""
+    met = ler_met(MET)
+    ks = max(range(8, 100), key=lambda k: met[k]["tsol"] if met[k]["prec"] == 0 else -1)   # hora de mais sol, sem chuva
+    m = FasstStep(parametros("B"), registro(met[0]))
+    for k in range(ks):
+        m.step(None if k == 0 else registro(met[k]))
+    st = m.state
+    vt = st.vegl_type
+    s0 = 0.5e-3 * float(st.veg_prp[vt, 7] * (st.lail + st.veg_prp[vt, 8]))
+    st.storll = s0
+    le = {}
+    se = npm.surfenergy
+
+    def _se(s, ii, *a, **k):
+        r = se(s, ii, *a, **k)
+        # kg/m² = mm que a folha evapora, e a parte que vem das raízes
+        le[ii] = -r.lhtf * r.rpp * (r.mixraf - r.mixrf) / r.lh * s.deltat_fasst, getattr(s, "etrl", 0.0) * s.deltat_fasst * 1e3
+        return r
+
+    npm.surfenergy = _se
+    try:
+        m.step(registro(met[ks]))
+    finally:
+        npm.surfenergy = se
+    perda = (s0 - st.storll) * 1e3
+    energia, raizes = (sum(v[c] for ii, v in le.items() if ii >= 1) for c in (0, 1))
+    ok = perda >= 0.1 * s0 * 1e3 and abs(energia - perda - raizes) <= 0.01 * energia
+    return ok, (f"hora {ks} (sol {met[ks]['tsol']:.0f} W/m²): lâmina de {s0 * 1e3:.3f} mm perde {perda:.3f} mm; o latente da folha "
+                f"equivale a {energia:.3f} mm, com {raizes:.3f} mm das raízes (limite 1 %)")
 
 
 def _alta_sondada(horas):
@@ -1019,6 +1187,208 @@ def teste_troca_vento_fraco():
         f"(limite 0,05, uns 60 W/m²K); salto em Rib = −5: {100 * salto:.1f} % (limite 1 %)")
 
 
+def teste_raizes_tiram_a_transpiracao():
+    """Caso B, 3 a 40 h, sem chuva até a 41: a água que a coluna perde fora do topo e do fundo tem de ser a que a folha transpira
+    (latente da folha menos a evaporação da lâmina). Conta pelo fechamento da coluna, não pelo que o código pede."""
+    met = ler_met(MET)
+    m = FasstStep(parametros("B"), registro(met[0]))
+    st, S, sub = m.state, {}, [0]
+    se, fp = npm.surfenergy, fm.flow_param
+
+    def _se(state, ii, *a, **k):
+        r = se(state, ii, *a, **k)
+        sub[0] = ii
+        if ii >= 1:
+            S[("folha", ii)] = r.lhtf * r.rpp * (r.mixrf - r.mixraf) / r.lh * state.deltat_fasst - getattr(state, "evap_lamina", 0.0) * state.deltat_fasst * 1e3
+        return r
+
+    def _fp(state, isn, qtop, qtopv, *a, **k):
+        r = fp(state, isn, qtop, qtopv, *a, **k)
+        if isn == 1 and sub[0] >= 1:
+            S[("borda", sub[0])] = (qtop + qtopv + float(r[0])) * state.deltat_fasst * 1e3
+        return r
+
+    def coluna():
+        return sum(float((st.soil_moist[i] + st.ice[i] * 0.917) * st.delzs[i]) for i in range(1, st.nnodes + 1)) * 1e3
+
+    npm.surfenergy, fm.flow_param = _se, _fp
+    folha = borda = 0.0
+    try:
+        for k in range(41):
+            S.clear()
+            sub[0] = 0
+            m.step(None if k == 0 else registro(met[k]))
+            if k == 2:
+                antes = coluna()
+            elif k > 2:
+                folha += sum(v for (c, _), v in S.items() if c == "folha")
+                borda += sum(v for (c, _), v in S.items() if c == "borda")
+    finally:
+        npm.surfenergy, fm.flow_param = se, fp
+    raizes = antes + borda - coluna()
+    return folha > 0.1 and abs(raizes - folha) <= 0.05 * folha, (
+        f"rasteira, 3 a 40 h: a folha transpira {folha:.3f} mm; as raízes tiram {raizes:.3f} mm da coluna (limite 5 %)")
+
+
+def teste_raizes_nao_esfriam_o_solo():
+    """Coluna a 10 °C sem fluxo de calor nas pontas, com as raízes tirando 1e-7 m³/m³ por segundo de cada nó por 25 h: a água sai
+    com a temperatura do próprio solo, então a coluna continua a 10 °C."""
+    TAXA = 1e-7
+
+    def soil_moisture(st, sm_old, *a):
+        for i in range(1, st.nnodes + 1):
+            st.sink[i] = TAXA * st.delzs[i]
+            st.soil_moist[i] = sm_old[i] - TAXA * st.deltat_fasst
+        return 0.0, 0.0, 0.0, 0.0, 0.0
+
+    trocas = nucleo_conducao(1.0, 2.0e6, 0.0, 0.0)
+    trocas["soil_moisture"] = soil_moisture
+    with trocar(**trocas):
+        m = modelo([(0.0, 10.0), (2.0, 10.0)], 0.15, 10.0)
+        theta0 = float(m.state.soil_moist[m.state.nnodes])
+        for k in range(25):
+            m.step(None if k == 0 else forcante(k, 10.0))
+        st = m.state
+        pior = max(abs(float(st.stt[i]) - TREF - 10.0) for i in range(1, st.nnodes + 1))
+        theta = float(st.soil_moist[st.nnodes])
+    return pior <= 0.02 and theta < theta0 - 0.008, (f"25 h de retirada (umidade de {theta0:.4f} a {theta:.4f}): maior mudança de temperatura "
+                                           f"{pior:.3f} K (limite 0,02)")
+
+
+def teste_agua_no_solo_congelado():
+    """Solo nu, úmido, com o ar a −8 °C por 14 h, chuva de 4 mm/h com o ar a −1 °C por 4 h e degelo a +6 °C até 24 h. O gelo não pode
+    esconder água: o que evapora sai da coluna, e a chuva fica no solo, na poça ou escorre."""
+    h, m = _solo_nu_sintetico(24, [(0.0, 0.5), (2.0, 3.0)], lambda k: -8.0 if k < 14 else -1.0 if k < 18 else 6.0,
+                              lambda k: 4.0 if 14 <= k < 18 else 0.0)
+    lat, seco, erro, gelo = h[13][0], h[13][1], h[23][1], max(x[2] for x in h)
+    ok = gelo > 0.1 and lat < -0.3 and abs(seco) <= 0.1 * abs(lat) and abs(erro) <= 0.16
+    return ok, (f"solo nu congelado: até 14 h evaporam {-lat:.3f} mm e a coluna erra {seco:+.3f} mm (limite 10 %); "
+                f"com 16 mm de chuva e o degelo, até 24 h, erra {erro:+.3f} mm (limite 0,16)")
+
+
+def teste_energia_da_sublimacao():
+    """Solo nu congelado, ar a −8 °C, 30 h: a entalpia da coluna cai o que o topo perde. Com vento de 0,1 m/s o surfenergy cobra o calor
+    de sublimação, que já inclui o de fundir o gelo que sai; com 2 m/s, só o de evaporar. O gelo que sai leva sua entalpia (−L·m)."""
+    res = {}
+    for ws in (0.1, 2.0):
+        m = modelo([(0.0, 0.5), (2.0, 3.0)], 0.4, -8.0, ws=ws, rh=30.0)
+        st, F, U = m.state, [0.0, 0.0], [None]
+        se, mf = npm.surfenergy, npm._mudar_fase
+
+        def _se(*a, **k):
+            U[0] = se(*a, **k)
+            return U[0]
+
+        def _mf(s, *a):
+            r, dt = U[0], s.deltat_fasst
+            F[0] += dt * (0.5 * (r.isurfg + s.isurfoldg) + 0.075)                       # fluxo do topo e do fundo (W/m²)
+            if s.meltfl == "s":
+                F[1] += r.lheatg * (r.mixraf - r.rhsurf * r.mixrgrs) / r.lh * dt        # kg/m²; sublimar < 0
+            return mf(s, *a)
+
+        npm.surfenergy, npm._mudar_fase = _se, _mf
+        try:
+            for k in range(30):
+                m.step(None if k == 0 else forcante(k, -8.0, ws=ws, rh=30.0))
+                if k == 3:
+                    H0 = entalpia(st)
+                    F[:] = 0.0, 0.0
+        finally:
+            npm.surfenergy, npm._mudar_fase = se, mf
+        res[ws] = (entalpia(st) - H0, F[0] - LHFUS * F[1], F[1])
+    pior = max(abs(dh / q - 1.0) for dh, q, _ in res.values())
+    return res[0.1][2] < -0.5 and res[2.0][2] == 0.0 and pior <= 0.02, "; ".join(
+        f"vento {ws} m/s: ΔH {dh / 1e6:.3f}, esperado {q / 1e6:.3f} MJ/m², {-s:.2f} mm com o calor de sublimação" for ws, (dh, q, s)
+        in res.items()) + " (limite 2 %)"
+
+
+def teste_degelo_no_solo_cheio():
+    """Solo nu cheio e congelado, com poça; 4 h de neve e degelo a +6 °C: a água do degelo que não cabe no nó de cima empoça ou
+    escorre. A água do nó, com o gelo contado como água, não passa da porosidade (o gelo ocupa 9 % a mais, e isso é físico).
+    Chegam cerca de 20 mm e cabem 4 (nó e poça)."""
+    def registro_neve(k):
+        f = forcante(k, -8.0 if k < 4 else -1.0 if k < 6 else -3.0 if k < 10 else 6.0)
+        if 4 <= k < 6:
+            f["PREC"], f["PT"] = 4.0, 2.0
+        elif 6 <= k < 10:
+            f["PREC"], f["PT"] = 3.0, 3.0
+        return f
+
+    p = parametros("B")
+    p.low_veg = LowVegetation(0)
+    p.initial_temperatures = [(0.0, -1.0), (2.0, 3.0)]
+    p.initial_moistures = [(0.0, 0.37), (2.0, 0.37)]
+    m = FasstStep(p, registro_neve(0))
+    st, pior, neve = m.state, (-1.0, 0), 0
+    for k in range(30):
+        m.step(None if k == 0 else registro_neve(k))
+        neve += st.hm > 0.0
+        if k >= 6:
+            n = st.nnodes
+            pior = max(pior, (float(st.soil_moist[n] + st.ice[n] * RHO_GELO / 1000.0 - st.nsoilp[n, 24]), k))
+    escoa = getattr(m.fm.profile, "escoamento", 0.0) * 1e3
+    return neve > 6 and pior[0] <= 0.005 and escoa >= 12.0, (
+        f"{neve} h com neve; maior água − porosidade no nó de cima {pior[0]:+.4f}, hora {pior[1]} (limite 0,005); "
+        f"escoam {escoa:.1f} mm (mínimo 12)")
+
+
+def teste_raizes_da_alta():
+    """Alta, 17 h: com a folha seca, as raízes cedem a água que o dossel transpira, até o teto da eq. 28 do TR-04-25."""
+    import fasst.module_canopy as mc
+    orig, razoes = mc.canopy_moist, []
+
+    def cm(state, *a):
+        seca = max(float(v) for v in state.storcl) <= 0.0
+        r = orig(state, *a)
+        dossel = -sum(float(v) for v in r[5][1:4])                    # evaporação das três camadas (m/s de água)
+        if seca and dossel > 1e-9:
+            razoes.append(float(getattr(state, "etrh", 0.0)) / min(dossel, float(state.trmhm)))
+        return r
+
+    mc.canopy_moist = cm
+    try:
+        _dossel("alta", horas=17)
+    finally:
+        mc.canopy_moist = orig
+    pior = min(razoes, default=0.0)
+    return len(razoes) >= 10 and pior >= 0.95, (
+        f"alta, 17 h: em {len(razoes)} chamadas com a folha seca e transpirando, as raízes cedem no mínimo {pior:.2f} do que ela pede, "
+        "até o teto (limite 0,95)")
+
+
+def teste_teto_das_raizes():
+    """BATS 1e, eqs. 61 e 62, a fonte da eq. 28 do TR-04-25: o teto da transpiração é máximo (1,5e-7·σf m/s) com o solo saturado e
+    zero no ponto de murcha. O TR e o Fortran tinham o peso invertido."""
+    import fasst.module_canopy as mc
+    guardado = fm.lowveg_met, mc.canopy_moist
+    lv, cm = guardado
+    tetos = []
+
+    def _lv(state, *a):
+        r = lv(state, *a)
+        tetos.append(float(state.trmlm) / (1.5e-7 * float(state.sigfl)))
+        return r
+
+    def _cm(state, *a):
+        r = cm(state, *a)
+        tetos.append(float(state.trmhm) / (1.5e-7 * float(state.sigfh)))
+        return r
+
+    fm.lowveg_met, mc.canopy_moist = _lv, _cm
+    try:
+        fr = {}
+        for veg in ("rasteira", "alta"):
+            for sat in (0.98, 0.0272):                                # 0,0272 da porosidade: o ponto de murcha do SP
+                tetos.clear()
+                _dossel(veg, horas=1, umidade=sat)
+                fr[veg, sat] = tetos[0]
+    finally:
+        fm.lowveg_met, mc.canopy_moist = guardado
+    ok = all((0.9 <= f <= 1.01) if sat > 0.5 else (f <= 0.1) for (_, sat), f in fr.items())
+    return ok, "teto / (1,5e-7·σf), saturado (0,9 a 1,01) e no ponto de murcha (máximo 0,1): " + "; ".join(
+        f"{veg} {fr[veg, 0.98]:.3f} e {fr[veg, 0.0272]:.3f}" for veg in ("rasteira", "alta"))
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
@@ -1027,8 +1397,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("8b volumes do fundo", teste_volumes_do_fundo, True),
           ("8c água nas fronteiras", teste_agua_nas_fronteiras, True),
           ("8 subpasso estável", teste_subpasso_estavel, True),
-          ("9 evaporação remove água", teste_evaporacao_remove_agua, False),
-          ("10 interceptação", teste_interceptacao, False),
+          ("9 evaporação remove água", teste_evaporacao_remove_agua, True),
+          ("10 interceptação", teste_interceptacao, True),
           ("11 G das folhas esféricas", teste_g_esferica, True),
           ("12 conservação da radiação no dossel", teste_conservacao_radiacao_dossel, True),
           ("13 ar no dossel", teste_ar_no_dossel, False),
@@ -1054,7 +1424,17 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("33 Cf da folha", teste_cf_da_folha, True),
           ("34 estômatos sem déficit de vapor", teste_estomatos_sem_deficit, True),
           ("35 vento mínimo na folhagem", teste_vento_minimo_folhagem, True),
-          ("36 troca sem vento", teste_troca_sem_vento, True)]
+          ("36 troca sem vento", teste_troca_sem_vento, True),
+          ("37 balanço da lâmina", teste_balanco_da_lamina, True),
+          ("38 lâmina seca com energia", teste_lamina_seca, True),
+          ("39 chuva com o solo cheio", teste_chuva_com_solo_cheio, True),
+          ("40 raízes", teste_raizes_tiram_a_transpiracao, True),
+          ("41 calor das raízes", teste_raizes_nao_esfriam_o_solo, True),
+          ("42 água no solo congelado", teste_agua_no_solo_congelado, True),
+          ("43 raízes da alta", teste_raizes_da_alta, True),
+          ("44 teto das raízes", teste_teto_das_raizes, True),
+          ("45 energia da sublimação", teste_energia_da_sublimacao, True),
+          ("46 degelo no solo cheio", teste_degelo_no_solo_cheio, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

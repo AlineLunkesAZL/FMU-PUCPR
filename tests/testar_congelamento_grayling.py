@@ -35,11 +35,11 @@ from fasst_adaptador import FasstAdaptador  # noqa: E402
 HORAS = 240
 DIAS = {267: "23/09", 268: "24/09"}
 POROSIDADE = 0.375
-# (dia juliano, hora) com n_nao_conv > 0, medido com maxiter 10 depois da D4 (troca da folha):
-# 17/09 2-3h. O Newton sai ali pelo detector de oscilacao, antes do limite, entao o criterio 1
-# nao mede o efeito dessas horas. A superficie nao desce a 0 C em 23 e 24/09 (minimos +0,6 e
-# +2,4 C), entao os criterios 2 e 3 passam sem exercitar o gelo.
-NAO_CONVERGE = [(261, 2), (261, 3)]
+# (dia juliano, hora) com n_nao_conv > 0, medido com maxiter 10 depois das correcoes da agua (testes 37 a 41):
+# 17/09 2h. O Newton sai ali pelo detector de oscilacao, antes do limite, entao o criterio 1 nao mede
+# o efeito dessa hora. A superficie nao desce a 0 C em 23 e 24/09 (minimos +7,5 e +8,9 C), entao os
+# criterios 2 e 3 passam sem exercitar o gelo.
+NAO_CONVERGE = [(261, 2)]
 
 
 def rodar(maxiter):

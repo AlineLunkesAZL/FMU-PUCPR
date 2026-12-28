@@ -1340,9 +1340,9 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
     state.trmhm = 0.0                                                          # taxa máx. de transpiração (m/s)
     for i in range(1, state.nnodes + 1):
         if state.stt[i] > TREF:
-            state.frh[i] = state.rk[state.vegh_type, i] * (
-                1.0 - (state.soil_moist[i] - state.nsoilp[i, 16]) / (state.nsoilp[i, 17] - state.nsoilp[i, 16]))
-            state.frh[i] = max(0.0, min(1.0, _anint(state.frh[i], 20)))
+            # peso da eq. 28: ver module_lowveg
+            peso = (state.soil_moist[i] - state.nsoilp[i, 16]) / (state.nsoilp[i, 17] - state.nsoilp[i, 16])
+            state.frh[i] = _anint(state.rk[state.vegh_type, i] * max(0.0, min(1.0, peso)), 20)
         else:
             state.frh[i] = 0.0
 
@@ -1354,6 +1354,7 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
     ff = 1.0
     state.trmhm = 1.5e-7 * state.sigfh * ff * state.trmhm                            # m/s
     state.trmhm = _anint(state.trmhm, 20)
+    state.etrh = 0.0
 
     # resistência estomática de cada camada
     # REF: http://www.ecmwf.int/research/ifsdocs/CY25r1/PHYSICS/
@@ -1414,9 +1415,10 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
         ep = _anint(ep, 20)
 
         if rl[i] + ra[i] > EPS:
-            # doc ponto 4: ff/rpf/rptr NÃO são reiniciadas a cada i — se esta
+            # doc ponto 4: rpf/rptr NÃO são reiniciadas a cada i — se esta
             # condição for falsa, ficam com o valor da iteração anterior
             # (mesmo comportamento do Fortran original, preservado).
+            ff = 0.0                                                         # folha seca: tudo passa pelos estômatos
             if stcs[i] > 0.0:
                 ff = _fdiv(stcs[i], max_wets[i]) ** (2.0 / 3.0)
             elif stcl[i] > 0.0:
@@ -1433,6 +1435,9 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
         ef[i] = _anint(ef[i], 20)
         etr = min(state.trmhm, rptr * ep)                                     # transpiração da folha (m/s)
         etr = _anint(etr, 20)
+        # A água que as raízes cedem. Aqui ep < 0 quando a folha evapora.
+        # ponytail: o latente do dossel alto ainda sai grande demais (testes 18 e 20); o teto da eq. 28 segura.
+        state.etrh = min(state.trmhm, state.etrh + max(0.0, -rptr * ep))
 
         if stcs[i] > EPS:
             stcs[i] = stcs[i] - (ef[i] - etr) * (state.timstep * 3.6e3)         # m

@@ -181,11 +181,15 @@ class FasstState:
     ftemp: float = 0.0
     z0l: float = 0.0
     chnf: float = 0.0
-    trmlm: float = 0.0
+    trmlm: float = 0.0  # transpiração máxima que as raízes sustentam (m/s de água, TR-04-25, eq. 28)
     trmhm: float = 0.0
+    etrl: float = 0.0   # transpiração real (m/s de água por área de solo): rasteira
+    etrh: float = 0.0   # idem, vegetação alta
     rsl: float = 0.0
     storll: float = 0.0
     storls: float = 0.0
+    interc: float = 0.0  # chuva interceptada pela rasteira, por área de solo (m/s)
+    evap_lamina: float = 0.0  # água que a lâmina da rasteira evapora (orvalho < 0), por área de solo (m/s)
     sqrt_chnf: float = 0.0
     sigfh: float = 0.0
     uaf: float = 0.0
