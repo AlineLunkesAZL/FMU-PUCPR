@@ -1650,7 +1650,7 @@ def output(num_layers, Eij, bx, btg, bta):
 # ---------------------------------------------------------------------------
 # 1/22  canopy_met -- ponto de entrada publico -- orquestra um passo de tempo completo do dossel
 # ---------------------------------------------------------------------------
-def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState, oldsd):
+def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState, oldsd, solo=None):
     """
     Calcula os perfis de temperatura e fluxos de energia do dossel para um
     passo de tempo. Tradução literal de canopy_met (Fortran), preservando
@@ -1748,11 +1748,12 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
     bta = _anint((lw / SIGMA), 20)                             # normalized by St.Bolz. constant
 
     if _aint(abs(state.met[state.iw, MetCol.IRUP] - state.mflag) * 1e5) * 1e-5 <= EPS:
-        if ttemp > EPS and state.ftemp > EPS:
+        t_solo, t_rasteira = solo or (ttemp, state.ftemp)     # solo: do mesmo registro (ver fasst_main)
+        if t_solo > EPS and t_rasteira > EPS:
             btg = ((1.0 - state.sigfl) * ((1.0 - state.emis) * state.dmet1[state.iw, 2]
-                                        + state.emis * SIGMA * ttemp ** 4.0)
+                                        + state.emis * SIGMA * t_solo ** 4.0)
                    + state.sigfl * ((1.0 - state.epf) * state.dmet1[state.iw, 2]
-                                 + state.epf * SIGMA * state.ftemp ** 4.0))     # W/m^2 (-)
+                                 + state.epf * SIGMA * t_rasteira ** 4.0))     # W/m^2 (-)
             btg = _anint(btg, 20)
     else:
         btg = state.met[state.iw, MetCol.IRUP]

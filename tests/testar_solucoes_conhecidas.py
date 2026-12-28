@@ -973,6 +973,37 @@ def teste_inclinacao_das_folhas():
         f"{a:.3f} ({b:.3f})" for a, b in zip(g, exato)) + " (exato entre parênteses; limite 0,02)"
 
 
+def teste_emissao_do_mesmo_registro():
+    """A onda longa que o dossel recebe de baixo é a do solo no mesmo registro: a do passo anterior errava pela variação do solo em 1 h.
+    Sol e ar que mudam de hora em hora."""
+    import fasst.module_canopy as mc
+    from fasst.fasst_step import HighVegetation
+    p = parametros("B")
+    p.low_veg = LowVegetation(0)
+    p.high_veg = HighVegetation(3, canopy_height_m=999.0, density=999.0)
+    p.initial_temperatures = [(0.0, 10.0), (2.0, 10.0)]
+    f0, visto = mc.feval, {}
+
+    def feval(n, Eij, x, bta, btg, *a):
+        visto["btg"] = btg * mc.SIGMA
+        return f0(n, Eij, x, bta, btg, *a)
+
+    mc.feval, pior = feval, 0.0
+    try:
+        m = FasstStep(p, forcante(0, 5.0))
+        for k in range(5):
+            f = forcante(k, 15.0 if k % 2 else 5.0)
+            if k % 2:
+                f.update(TSOL=700.0, DIR=500.0, DIF=200.0, ZEN=40.0)
+            m.step(None if k == 0 else f)
+            st = m.state
+            certo = (1.0 - st.emis) * f["IR"] + st.emis * mc.SIGMA * float(st.toptemp) ** 4
+            pior = max(pior, abs(visto["btg"] - certo))
+    finally:
+        mc.feval = f0
+    return pior <= 1.5, f"emissão do solo vista pelo dossel contra a do solo no fim do registro: até {pior:.1f} W/m² (limite 1,5)"
+
+
 def teste_newton_do_dossel():
     """Dia quente, calmo e seco (35 °C, 900 W/m²), em que o Newton anda devagar no fim: a solução não pode ser trocada pela
     temperatura do ar por falta de iterações."""
@@ -989,7 +1020,7 @@ def teste_newton_do_dossel():
         x, _, _ = _dossel_na_hora({5: 6.0, 6: 6.0}, f, 35.0)
     finally:
         fm.canopy_met = cm0
-    return saida == [0], (f"alta a 35 °C, 900 W/m² e 0,1 m/s: {saida[0]} passo sem convergir (esperado 0), camadas a "
+    return bool(saida) and not any(saida), (f"alta a 35 °C, 900 W/m² e 0,1 m/s: {max(saida)} passo sem convergir (esperado 0), camadas a "
                           + ", ".join(f"{v:.1f}" for v in x) + " °C")
 
 
@@ -1654,7 +1685,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("54 camada sem espessura", teste_camada_sem_espessura, True),
           ("55 dossel sem média móvel", teste_dossel_sem_media, True),
           ("56 feixe direto no dossel", teste_feixe_direto_dossel, True),
-          ("57 inclinação das folhas", teste_inclinacao_das_folhas, True)]
+          ("57 inclinação das folhas", teste_inclinacao_das_folhas, True),
+          ("58 emissão do mesmo registro", teste_emissao_do_mesmo_registro, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
