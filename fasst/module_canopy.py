@@ -1807,13 +1807,12 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
     # TR-04-25, eq. 2: entre o mínimo (coluna 3) e o máximo (coluna 2). O Fortran trocava as duas travas e dava sempre o mínimo.
     cmax, cmin = state.veg_prp[state.vegh_type, 2], state.veg_prp[state.vegh_type, 3]
     sigfh = max(cmin, min(cmax, cmax - (1.0 - ftg) * (cmax - cmin))) * 1e-2
-    # A fração da tabela não depende do LAI, e sem folhas o dossel continuava cobrindo o solo. A forma das gramíneas da
-    # mesma eq. 2 (Ramirez e Senarath) limita a cobertura; com os LAI da tabela (>= 1) ela não atua.
-    sigfh = min(sigfh, 1.0 - math.exp(-0.75 * laim))
     if season == state.iseason and abs(state.isigfh - SPFLAG) > EPS:
         sigfh = state.isigfh
     if abs(state.isigfh - SPFLAG) > EPS and (sigfh > state.isigfh and state.iseason >= season):
         sigfh = state.isigfh
+    if laim < 0.05:         # a fração não depende do LAI: sem folhas, o solo é nu (CLM 4.0, NCAR/TN-478, seção 2.3)
+        sigfh = 0.0
     sigfh = _anint(sigfh, 20)
     state.sigfh = sigfh
 

@@ -77,7 +77,8 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    Davam 7,3, 16,7 e 8,5 K (Fase 4): com LAI ou fração 0 o dossel continuava ligado, irradiando
    sem trocar calor (Etapa 6). Os casos 15 e 16 passam desde a Fase 5: o que chega ao solo é ponderado pela
    fração do dossel, e a fração some com as folhas. FALHA ESPERADA no 17, 3,9 K: ele supõe a
-   mistura por áreas, e com a rasteira sob o dossel a diferença é o efeito dela no solo.
+   mistura por áreas, e com a rasteira sob o dossel a diferença é o efeito dela no solo. A escolha
+   entre as duas montagens é do grupo.
 
 18. Camada-limite das folhas do dossel. A resistência 1/(cf·U) deve ficar em dezenas de s/m. O
    canopy_moist usava cf = 1 + 0,3/U, sem o 0,01 do coeficiente de Deardorff (1978; TR-04-25,
@@ -96,7 +97,7 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    folha (sflux.py:487, lh·(q_af − r1·q_sat) com r1 = rpp): o latente recebido não pode passar
    do que o orvalho permite, lh·(q_af − q_sat). Passava em 94 W/m² nas primeiras 36 h (Etapa 7).
    Passa desde a Fase 3.
-22 a 36. Convergência, congelamento, rasteira e troca com vento fraco: a lista está em
+22 a 59. Convergência, congelamento, rasteira, água, troca com vento fraco e dossel: a lista está em
    tests/README.md, e o critério de cada um, na docstring da função.
 
 Uma FALHA ESPERADA documenta um erro do código atual sem deixar o CI vermelho. Se o teste
@@ -841,13 +842,13 @@ def teste_estomatos_dossel():
         "murcha (limite 100 vezes a do saturado)")
 
 
-def _dossel_na_hora(tabela, registro_met, t_solo, camadas=None, altura=999.0):
+def _dossel_na_hora(tabela, registro_met, t_solo, camadas=None, altura=999.0, densidade=999.0):
     """Uma chamada de canopy_met na alta: temperatura das camadas (°C), dmet1 do registro (o que chega ao solo) e o estado."""
     import fasst.initsurface as ins
     from fasst.fasst_step import CanopyLayer, HighVegetation
     p = parametros("B")
     p.low_veg = LowVegetation(0)
-    p.high_veg = HighVegetation(3, canopy_height_m=altura, density=999.0, layers=camadas or [CanopyLayer() for _ in range(3)])
+    p.high_veg = HighVegetation(3, canopy_height_m=altura, density=densidade, layers=camadas or [CanopyLayer() for _ in range(3)])
     p.initial_temperatures = [(0.0, t_solo), (2.0, t_solo)]
     vp0, cm0, saida = ins.veg_proph, fm.canopy_met, []
 
@@ -1002,6 +1003,15 @@ def teste_emissao_do_mesmo_registro():
     finally:
         mc.feval = f0
     return pior <= 1.5, f"emissão do solo vista pelo dossel contra a do solo no fim do registro: até {pior:.1f} W/m² (limite 1,5)"
+
+
+def teste_dossel_sem_folhas():
+    """Com LAI abaixo de 0,05 o dossel some, também com a fração informada (CLM 4.0, seção 2.3); acima, a fração é a da
+    tabela (eq. 2 do TR-04-25), sem outro teto."""
+    fr = [float(_dossel_na_hora({5: lai, 6: lai}, forcante(0, 24.85), 24.85, densidade=d)[2].sigfh)
+          for lai, d in ((1e-3, 999.0), (1e-3, 0.7), (0.5, 999.0), (0.5, 0.7))]
+    return max(abs(a - b) for a, b in zip(fr, (0.0, 0.0, 0.8, 0.7))) <= 0.002, (
+        "fração do dossel, da tabela e informada (0,7): LAI 0,001: %.3f e %.3f (esperado 0 e 0); LAI 0,5: %.3f e %.3f (esperado 0,8 e 0,7)" % tuple(fr))
 
 
 def teste_newton_do_dossel():
@@ -1686,7 +1696,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("55 dossel sem média móvel", teste_dossel_sem_media, True),
           ("56 feixe direto no dossel", teste_feixe_direto_dossel, True),
           ("57 inclinação das folhas", teste_inclinacao_das_folhas, True),
-          ("58 emissão do mesmo registro", teste_emissao_do_mesmo_registro, True)]
+          ("58 emissão do mesmo registro", teste_emissao_do_mesmo_registro, True),
+          ("59 dossel sem folhas", teste_dossel_sem_folhas, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
