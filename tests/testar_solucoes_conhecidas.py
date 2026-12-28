@@ -101,7 +101,7 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    folha (sflux.py:487, lh·(q_af − r1·q_sat) com r1 = rpp): o latente recebido não pode passar
    do que o orvalho permite, lh·(q_af − q_sat). Passava em 94 W/m² nas primeiras 36 h (Etapa 7).
    Passa desde a Fase 3.
-22 a 32. Convergência, congelamento, rasteira e troca com vento fraco: a lista está em
+22 a 36. Convergência, congelamento, rasteira e troca com vento fraco: a lista está em
    tests/README.md, e o critério de cada um, na docstring da função.
 
 Uma FALHA ESPERADA documenta um erro do código atual sem deixar o CI vermelho. Se o teste
@@ -871,26 +871,104 @@ def teste_jacobiano_folha_leve():
 
 def teste_ar_calmo_rasteira():
     """Com vento fraco a folha da rasteira continua trocando: cf·uaf = 0,01·(uaf + 0,3) (Deardorff) e a
-    resistência aerodinâmica não é zero, então rpp > 0 com os estômatos abertos."""
+    resistência aerodinâmica não é zero, então rpp > 0 com os estômatos abertos. Cobertura no teto (0,98): com o
+    vento mínimo de 2 m/s (teste 35), só a folhagem fechada chega abaixo de 0,2 m/s, onde o Fortran zerava a troca."""
     guardado, regs = fm.lowveg_met, []
 
     def lv(st, *a):
         r = guardado(st, *a)
-        regs.append((float(st.uaf), float(r[1]) / float(st.sigfl), float(r[3]), float(st.rsl)))
+        regs.append((float(st.uaf), float(r[1]), float(r[3]), float(st.rsl)))
         return r
     fm.lowveg_met = lv
     try:
         calmo = [forcante(k, 15.0, ws=0.1) for k in range(12)]
-        m = FasstStep(parametros("B"), calmo[0])
+        p = parametros("B")
+        p.low_veg = dataclasses.replace(p.low_veg, density=0.98)
+        m = FasstStep(p, calmo[0])
         for k in range(12):
             m.step(None if k == 0 else calmo[k])
     finally:
         fm.lowveg_met = guardado
     erro = max(abs(cf * u - 0.01 * (u + 0.3)) for u, cf, _, _ in regs)
     rpp = min(p for _, _, p, _ in regs)
-    ok = erro <= 1e-6 and rpp > 0.0
-    return ok, (f"rasteira, 12 h com vento de 0,1 m/s: uaf até {max(u for u, *_ in regs):.3f} m/s; "
+    uaf = min(u for u, *_ in regs)
+    ok = erro <= 1e-6 and rpp > 0.0 and uaf < 0.2
+    return ok, (f"rasteira fechada, 12 h com vento de 0,1 m/s: uaf a partir de {uaf:.3f} m/s (tem de ser < 0,2); "
                 f"cf·uaf difere de Deardorff em até {erro:.2e} m/s (limite 1e-6); rpp mínimo {rpp:.3g} (tem de ser > 0)")
+
+
+def _troca_da_folha(ws, horas=8):
+    """Uma linha por chamada do lowveg_met no caso B com vento constante ws, para os testes 33 a 36."""
+    import fasst.surfenergy as sfe
+    from fasst.functions import spheats
+    lv0, sf0, nd0, se0, regs, cd = fm.lowveg_met, sfe.sflux, sfe.newdrag, npm.surfenergy, [], {}
+
+    def lv(st, *a):
+        r, d, v = lv0(st, *a), a[-2], st.vegl_type           # d = dmet 0-based: [0] sol, [2] vento
+        f1 = 1.0 / min(1.0, max(1e-6, (4e-3 * d[0] + 5e-3) / (0.81 * (4e-3 * d[0] + 1.0))))
+        agua, murcha, cheio = (sum(float(st.rk[v, i]) * float(x[i]) for i in range(1, st.nnodes + 1))
+                               for x in (st.soil_moist, st.nsoilp[:, 16], st.nsoilp[:, 17]))
+        f2 = max(min(1.0, (agua - murcha) / (cheio - murcha)), 1e-6)
+        w = max(2.0, d[2])
+        regs.append(dict(uaf=float(st.uaf), cf=float(r[1]), rsl=float(st.rsl),
+                         rsl_doc=float(st.veg_prp[v, 1]) / st.lail * f1 / f2 if st.ftemp > TREF else 0.0,
+                         uaf_doc=0.83 * st.sigfl * w * st.sqrt_chnf + (1.0 - st.sigfl) * w,
+                         vento=1.1 * st.lail * float(r[1]) * float(spheats(a[-3], Phase.DRY_AIR)) * st.uaf * float(r[0])))
+        return r
+
+    def sf(state, vflag, *a):
+        regs[-1][("sh_solo", "sh_folha")[vflag]] = float(a[11])
+        if vflag == 0:                                        # a[9] = taf; falta a densidade, que sai do surfenergy
+            regs[-1]["vento_solo"] = ((1.0 - state.sigfl) * cd[0] + state.sigfl * cd[1]) * float(
+                spheats(a[9], Phase.DRY_AIR)) * state.uaf
+        return sf0(state, vflag, *a)
+
+    def nd(state, vflag, *a):
+        cd[vflag] = nd0(state, vflag, *a)                     # fica a última chamada: a do calor sensível
+        return cd[vflag]
+
+    def se(*a, **k):
+        r = se0(*a, **k)
+        regs[-1]["vento_solo"] *= r.rhoag
+        return r
+    fm.lowveg_met, sfe.sflux, sfe.newdrag, npm.surfenergy = lv, sf, nd, se      # uma chamada por lowveg_met
+    try:
+        met = [forcante(k, 15.0, ws=ws, rh=50.0) for k in range(horas)]
+        m = FasstStep(parametros("B"), met[0])
+        for k in range(horas):
+            m.step(None if k == 0 else met[k])
+    finally:
+        fm.lowveg_met, sfe.sflux, sfe.newdrag, npm.surfenergy = lv0, sf0, nd0, se0
+    return regs
+
+
+def teste_cf_da_folha():
+    """TR-04-25, eq. 10: Cf = 0,01·(1 + 0,3/Waf), sem a cobertura sigma_f."""
+    pior = max(abs(r["cf"] / (0.01 * (1.0 + 0.3 / r["uaf"])) - 1.0) for r in _troca_da_folha(3.0))
+    return pior <= 1e-6, f"rasteira, 8 h: Cf difere da eq. 10 do TR-04-25 em até {100 * pior:.3g} %"
+
+
+def teste_estomatos_sem_deficit():
+    """TR-04-25, eq. 19 e Tabela 2: gD = 0 na vegetação baixa, então rs = rsmin/LAI·f1·f2, sem o déficit de vapor."""
+    pior = max(abs(r["rsl"] - r["rsl_doc"]) / max(r["rsl_doc"], 1.0) for r in _troca_da_folha(3.0))
+    return pior <= 1e-6, f"rasteira, 8 h, ar a 50 %: rs difere de rsmin/LAI·f1·f2 em até {100 * pior:.3g} %"
+
+
+def teste_vento_minimo_folhagem():
+    """TR-04-25, eq. 11: o vento acima da folhagem é de no mínimo 2 m/s."""
+    regs = _troca_da_folha(0.5)
+    pior = max(abs(r["uaf"] - r["uaf_doc"]) for r in regs)
+    return pior <= 1e-6, (f"rasteira, 8 h com vento de 0,5 m/s: Waf a partir de {min(r['uaf'] for r in regs):.3f} m/s; "
+                          f"difere da eq. 11 em até {pior:.3g} m/s")
+
+
+def teste_troca_sem_vento():
+    """TR-04-25, eqs. 7 e 32: 2 W/m²K somados à troca sensível da folha e do solo sob ela."""
+    regs = [r for r in _troca_da_folha(0.5) if "sh_folha" in r]
+    folha = max(abs(r["sh_folha"] - r["vento"] - 2.0) for r in regs)
+    solo = max(abs(r["sh_solo"] - r["vento_solo"] - 2.0) for r in regs)
+    return max(folha, solo) <= 1e-3, (f"rasteira, 8 h com vento de 0,5 m/s: a parcela sem vento difere de 2 em até "
+                                      f"{folha:.3g} (folha) e {solo:.3g} W/m²K (solo)")
 
 
 def teste_condutividade_congelado():
@@ -972,7 +1050,11 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("29 jacobiano da folha leve", teste_jacobiano_folha_leve, True),
           ("30 ar calmo na rasteira", teste_ar_calmo_rasteira, True),
           ("31 condutividade do solo congelado", teste_condutividade_congelado, True),
-          ("32 troca com vento fraco", teste_troca_vento_fraco, True)]
+          ("32 troca com vento fraco", teste_troca_vento_fraco, True),
+          ("33 Cf da folha", teste_cf_da_folha, True),
+          ("34 estômatos sem déficit de vapor", teste_estomatos_sem_deficit, True),
+          ("35 vento mínimo na folhagem", teste_vento_minimo_folhagem, True),
+          ("36 troca sem vento", teste_troca_sem_vento, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

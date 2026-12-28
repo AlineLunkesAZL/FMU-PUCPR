@@ -3,11 +3,10 @@
 Todos rodam da raiz do repositório, com os casos A (solo nu) e B (grama) do Grayling, nas
 648 h da baseline (`reference/`, a saída do `fasst_driver.main`: o FASST inteiro).
 
-A comparação com a baseline vai só até a primeira hora com gelo no `.grd` dela
-(`antes_do_gelo`). O calor latente de congelamento tem o sinal corrigido em
-`fasst/soil_tmp.py` (o Fortran tinha o sinal de quem esfria, e o Newton não convergia ao
-congelar), então daí em diante o FASST-Python difere do Fortran de propósito. Caso A: sem gelo,
-as 648 h. Caso B: desde a Fase 3 a baseline não tem gelo, e a comparação também vai às 648 h.
+A comparação vai às 648 h nos dois casos, com ou sem gelo: a baseline é a saída do próprio
+FASST-Python. Enquanto ela era a do Fortran, a comparação parava na primeira hora com gelo, porque
+o calor latente de congelamento tem o sinal corrigido em `fasst/soil_tmp.py` (o Fortran tinha o
+sinal de quem esfria, e o Newton não convergia ao congelar).
 
 ```
 python -B tests/comparar_baseline_grayling.py --controle   # comparador: baseline x baseline
@@ -43,7 +42,7 @@ Com o sinal antigo do calor latente (no código do PR #15), o teste falha: 23/09
 
 ## `testar_solucoes_conhecidas.py`: soluções conhecidas
 
-Trinta e dois casos, cada um com alguns segundos a meio minuto. A docstring do script (casos 1 a 21) e a de cada função (22 a 32) descrevem o caso e seu limite:
+Trinta e seis casos, cada um com alguns segundos a meio minuto. A docstring do script (casos 1 a 21) e a de cada função (22 a 36) descrevem o caso e seu limite:
 1. degrau de fluxo num meio semi-infinito (erfc);
 2. estado estacionário linear;
 3. avanço da frente de congelamento (Stefan);
@@ -70,16 +69,20 @@ Trinta e dois casos, cada um com alguns segundos a meio minuto. A docstring do s
 27. a coluna com rasteira guarda o fluxo do solo mais o da folha, cada um uma vez;
 28. a onda longa trocada entre folha e solo entra com sinais opostos nos dois;
 29. a folha leve com fluxo linear fica no equilíbrio (sinal do jacobiano do nó de cima);
-30. com vento fraco a folha da rasteira continua trocando (Deardorff);
+30. com vento fraco sob folhagem fechada (Waf < 0,2 m/s) a folha da rasteira continua trocando (Deardorff);
 31. o solo congelado conduz como no CLM5 (água e gelo no número de Kersten);
-32. com vento fraco e superfície quente, o coeficiente de troca do `newdrag` não zera, não dispara e é contínuo em Rib = −5.
+32. com vento fraco e superfície quente, o coeficiente de troca do `newdrag` não zera, não dispara e é contínuo em Rib = −5;
+33. coeficiente de troca da folha da rasteira sem sigma_f (TR-04-25, eq. 10);
+34. resistência estomática da rasteira sem o déficit de vapor (TR-04-25, Tabela 2: gD = 0);
+35. vento de no mínimo 2 m/s acima da folhagem (TR-04-25, eq. 11);
+36. 2 W/m²K de troca sem vento, somados, na folha e no solo sob ela (TR-04-25, eqs. 7 e 32).
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
 fluxo do fundo, para isolar a condução. Os casos 6, 9, 10, 13, 15 a 18 e 20 são FALHAS
 ESPERADAS: documentam erros do código atual, achados nas Etapas 2 a 7 do pente fino. O script
 sai com 0 enquanto eles falham, e com 1 se um deles passar, para que a marcação seja retirada junto com a correção.
 Os casos 1, 3, 4, 5 e 8 passam desde as correções da Fase 1 e da mudança de fase por entalpia, e
-os casos 11, 12 e 14 desde as correções do dossel da Etapa 6. Os casos 7, 23, 31 e 32 passam desde a Fase 4, e o 8b e o 8c, com rasteira, também.
+os casos 11, 12 e 14 desde as correções do dossel da Etapa 6. Os casos 7, 23, 31 e 32 passam desde a Fase 4, e o 8b e o 8c, com rasteira, também. Os casos 33 a 36 passam desde a D4.
 `--sinal-antigo` roda o caso 3 com o calor latente ao contrário na mudança de fase (congelar esfria o
 nó) e sai com 0 se o caso falhar, como deve.
 
