@@ -95,9 +95,7 @@ numérico do modelo:
   descartada e zerada logo em seguida, por uma troca aparente de nome de
   variável (``veg_prp`` em vez de ``newveg_prp``) no Fortran de 1995.
 
-Outros pontos de atenção (não são bugs): variáveis locais de
-canopy_moist (rpf, rptr, ff) que não são reiniciadas a cada iteração do
-laço interno; o caso de biome_source não reconhecido em veg_proph; o
+Outros pontos de atenção (não são bugs): o caso de biome_source não reconhecido em veg_proph; o
 idioma de arredondamento com expoente variável (k=20/15/10/5 conforme o
 ponto do código); o dimensionamento dinâmico de Sij/Wir/Fijr em scalc_2a
 a partir do parâmetro num_layers recebido (não de uma constante fixa); e
@@ -1205,16 +1203,12 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
     mixrf = 0.0
     dqdtf = 0.0
     vpressf = 0.0
-    ep = 0.0
     cf = 0.0
     rpp = 0.0
-    rpf = 0.0
-    rptr = 0.0
     pdens = 0.0
     sheatcw = 0.0
     sheatcs = 0.0
     ff = 0.0
-    etr = 0.0
     taf = 0.0
     min_wat = 0.0
     max_wat = 0.0
@@ -1401,67 +1395,56 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
         cf = _anint(state.sigfh * cf, 20)
         ra[i] = _anint(ra[i], 20)
 
-        if ra[i] + rl[i] > EPS:
-            rpp = ra[i] / (ra[i] + rl[i])                                    # umectação da vegetação
+        # Latente da folha (TR-04-25, eqs. 64 e 65; mesma conta de module_lowveg): rpp·(q_af − q_sat). O Fortran usava
+        # q_af − rpp·q_sat: com os estômatos fechados a folha seca condensava o vapor do ar.
+        # `troca` é o latente em m/s de água por unidade de (q_sat − q_af), e q_sat − q_af = seco/(base + peso·rpp).
+        rpp = _fdiv(ra[i], ra[i] + rl[i]) if ra[i] > EPS else 0.0
+        peso = 0.65 * sigfhi[i]
+        base = 1.0 - peso
+        seco = base * (mixrf - mixra)
+        troca = lai[i] * cf * ful[i] * rhoaf / dense(wetbulba, 0.0, Phase.WATER)
+        neve = stcs[i] > EPS
+        lamina, cap = (stcs[i], max_wets[i]) if neve else (stcl[i], max_wetl[i])
+        if seco < 0.0:
+            rpp = 1.0                                                        # orvalho: não há estômato no caminho
+            lamina -= troca * seco / (base + peso) * state.timstep * 3.6e3    # m
+        else:
+            # Os estômatos fecham até o que as raízes ainda sustentam (eq. 28).
+            teto = state.trmhm - state.etrh
+            if troca * seco > teto * (base + peso):
+                rpp = min(rpp, teto * base / (troca * seco - teto * peso))
+            # A parte molhada, (lâmina/capacidade)^(2/3), evapora sem estômato, até a lâmina acabar no passo.
+            seca, molhada = rpp, min(1.0, (lamina / cap) ** (2.0 / 3.0)) if cap > EPS and lamina > EPS else 0.0
+            resta = lamina / (state.timstep * 3.6e3)                         # m/s
+            rpp = seca + molhada * (1.0 - seca)
+            if troca * molhada * seco > resta * (base + peso * rpp):
+                molhada = resta * (base + peso * seca) / (troca * seco - resta * peso * (1.0 - seca))
+                rpp = seca + molhada * (1.0 - seca)
+            lamina -= troca * molhada * seco / (base + peso * rpp) * state.timstep * 3.6e3
+            state.etrh += troca * (rpp - molhada) * seco / (base + peso * rpp)
         rpp = min(max(0.0, _anint(rpp, 20)), 1.0)
+        d1 = base + peso * rpp
+        qaf = (base * mixra + peso * rpp * mixrf) / d1
 
-        d1 = 1.0 - 0.65 * sigfhi[i] * (1.0 - rpp)
-        qaf = ((1.0 - 0.65 * sigfhi[i]) * mixra + 0.65 * sigfhi[i] * rpp * mixrf) / d1
-        ep = lai[i] * cf * (rhoaf / dense(wetbulba, d1, Phase.WATER)) * ful[i] * (qaf - rpp * mixrf)  # evap. potencial (m/s)
-
-        if rpp * mixrf >= qaf or state.trmhm <= EPS:
-            if f2 > min_wat and ep <= EPS:
-                ep = 0.0
-        ep = _anint(ep, 20)
-
-        if rl[i] + ra[i] > EPS:
-            # doc ponto 4: rpf/rptr NÃO são reiniciadas a cada i — se esta
-            # condição for falsa, ficam com o valor da iteração anterior
-            # (mesmo comportamento do Fortran original, preservado).
-            ff = 0.0                                                         # folha seca: tudo passa pelos estômatos
-            if stcs[i] > 0.0:
-                ff = _fdiv(stcs[i], max_wets[i]) ** (2.0 / 3.0)
-            elif stcl[i] > 0.0:
-                ff = _fdiv(stcl[i], max_wetl[i]) ** (2.0 / 3.0)
-            rpf = 1.0 - (rl[i] / (rl[i] + ra[i])) * (1.0 - ff)
-            rptr = (ra[i] / (rl[i] + ra[i])) * (1.0 - ff)
-
-        rptr = min(max(0.0, rptr), 1.0)
-        rptr = _anint(rptr, 20)
-        rpf = min(max(0.0, rpf), 1.0)
-        rpf = _anint(rpf, 20)
-
-        ef[i] = rpf * ep                                                     # evap. potencial da folha (m/s)
-        ef[i] = _anint(ef[i], 20)
-        etr = min(state.trmhm, rptr * ep)                                     # transpiração da folha (m/s)
-        etr = _anint(etr, 20)
-        # A água que as raízes cedem. Aqui ep < 0 quando a folha evapora.
-        # ponytail: o latente do dossel alto ainda sai grande demais (testes 18 e 20); o teto da eq. 28 segura.
-        state.etrh = min(state.trmhm, state.etrh + max(0.0, -rptr * ep))
-
-        if stcs[i] > EPS:
-            stcs[i] = stcs[i] - (ef[i] - etr) * (state.timstep * 3.6e3)         # m
-            if stcs[i] > max_wets[i]:
-                drip1[i] = drip1[i] + (stcs[i] - max_wets[i])                # m
-                stcs[i] = max_wets[i]                                        # m
-        elif stcl[i] > EPS:
-            stcl[i] = stcl[i] - (ef[i] - etr) * (state.timstep * 3.6e3)         # m
-            if stcl[i] > max_wetl[i]:
-                drip[i] = drip[i] + (stcl[i] - max_wetl[i])                  # m
-                stcl[i] = max_wetl[i]                                        # m
+        if neve:
+            stcs[i] = min(lamina, cap)
+            drip1[i] += max(0.0, lamina - cap)
+        else:
+            stcl[i] = min(lamina, cap)
+            drip[i] += max(0.0, lamina - cap)
 
         drip[i] = max(0.0, _anint(drip[i], 20))
         stcl[i] = max(0.0, _anint(stcl[i], 20))
         drip1[i] = max(0.0, _anint(drip1[i], 20))
         stcs[i] = max(0.0, _anint(stcs[i], 20))
 
-        ef[i] = rhoaf * lai[i] * cf * ful[i] * (qaf - rpp * mixrf)           # kg/m^2*s
-        defv[i] = rhoaf * lai[i] * cf * ful[i] * rpp * dqdtf * (0.65 * sigfhi[i] / d1 - 1.0)
+        ef[i] = rhoaf * lai[i] * cf * ful[i] * rpp * (qaf - mixrf)           # kg/m^2*s
+        defv[i] = rhoaf * lai[i] * cf * ful[i] * rpp * dqdtf * (peso * rpp / d1 - 1.0)
 
         ef[i] = _anint(ef[i], 20)
         defv[i] = _anint(defv[i], 20)
 
-        tot_ep = tot_ep + ef[i] * rpf
+        tot_ep = tot_ep + ef[i]
 
         if abs(lai[i]) <= EPS:
             chf[i] = 0.0

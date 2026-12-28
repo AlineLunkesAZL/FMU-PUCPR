@@ -88,12 +88,10 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    de murcha e da capacidade de campo de todos os nós, sem peso; f2 ficava 0, e com f2 = 0 a
    resistência ficava em 0 (estômatos abertos ao máximo), onde o IFS a leva ao infinito (Etapa 7).
    Passa desde a Fase 3. O dossel ainda usa a conta antiga (canopy_moist em module_canopy.py).
-20. Folha seca do dossel com estômatos fechados. Sem orvalho possível (folha mais quente que
-   o ar), ela não pode receber calor latente. FALHA ESPERADA: canopy_moist calcula o fluxo como
-   (q_af − rpp·q_sat) (module_canopy.py:1453); com rpp = 0 sobra q_af, e a folha recebe
-   condensação do ar sem limite, até 8·10⁴ W/m² (o dossel fica a ~50 °C por dois dias depois
-   da chuva da hora 50). O próprio q_af do código (d1 = 1 − 0,65·sigfhi·(1 − rpp)) supõe o
-   fluxo rpp·(q_af − q_sat), a forma de Deardorff; com ela, passa (Etapa 7).
+20. Folha seca do dossel mais quente que o ar: sem orvalho possível, ela não pode receber calor
+   latente. O canopy_moist calculava o fluxo como (q_af − rpp·q_sat); com rpp = 0 sobrava q_af, e a
+   folha recebia condensação do ar sem limite, até 8·10⁴ W/m² (Etapa 7). Passa desde a Fase 5, com
+   rpp·(q_af − q_sat) (TR-04-25, eq. 64).
 21. Folha da rasteira com estômatos fechados (caso B). O mesmo que o caso 20, no sflux da
    folha (sflux.py:487, lh·(q_af − r1·q_sat) com r1 = rpp): o latente recebido não pode passar
    do que o orvalho permite, lh·(q_af − q_sat). Passava em 94 W/m² nas primeiras 36 h (Etapa 7).
@@ -820,10 +818,11 @@ def teste_estomatos_rasteira():
 
 
 def teste_folha_fechada_dossel():
+    # Folha mais quente que o ar (que não passa da saturação) não recebe orvalho, com os estômatos abertos ou fechados.
     le = [float(r[5][i]) * 2.45e6 for x, tai, r in _alta_sondada(56) for i in (1, 2, 3)
-          if r[4][i] > 0 and r[4][i] / (r[4][i] + r[3][i]) < 1e-3 and r[11][i] <= 0.0 and x[i] > tai[i]]
-    ok = max(le, default=0.0) <= 5.0
-    return ok, (f"alta, 56 h: folha seca, estômatos fechados e mais quente que o ar ({len(le)} casos): "
+          if r[4][i] > 0 and r[11][i] <= 0.0 and x[i] > tai[i]]
+    ok = len(le) >= 20 and max(le) <= 5.0
+    return ok, (f"alta, 56 h: folha seca e mais quente que o ar ({len(le)} casos, mínimo 20): "
                 f"latente recebido até {max(le, default=0.0):.3g} W/m² (sem orvalho possível; limite 5)")
 
 
@@ -1341,7 +1340,7 @@ def teste_raizes_da_alta():
     def cm(state, *a):
         seca = max(float(v) for v in state.storcl) <= 0.0
         r = orig(state, *a)
-        dossel = -sum(float(v) for v in r[5][1:4])                    # evaporação das três camadas (m/s de água)
+        dossel = -sum(float(v) for v in r[5][1:4]) / 1000.0           # evaporação das três camadas (kg/m²s -> m/s de água)
         if seca and dossel > 1e-9:
             razoes.append(float(getattr(state, "etrh", 0.0)) / min(dossel, float(state.trmhm)))
         return r
@@ -1441,7 +1440,7 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("17 limite fração de alta 1", teste_limite_fracao1, False),
           ("18 camada-limite da folha do dossel", teste_camada_limite_folha, False),
           ("19 estômatos da rasteira", teste_estomatos_rasteira, True),
-          ("20 folha fechada do dossel", teste_folha_fechada_dossel, False),
+          ("20 folha fechada do dossel", teste_folha_fechada_dossel, True),
           ("21 folha fechada da rasteira", teste_folha_fechada_rasteira, True),
           ("22 convergência da rasteira sem gelo", teste_convergencia_rasteira, True),
           ("23 entalpia no congelamento", teste_entalpia_congelamento, True),
