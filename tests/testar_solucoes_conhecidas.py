@@ -817,6 +817,28 @@ def teste_estomatos_rasteira():
                 f"{len(razao)} chamadas com resistência 0")
 
 
+def teste_estomatos_dossel():
+    """TR-04-25, eqs. 19 e 20: rs = (rsmin/LAI)·f1·f2·f3, com fatores >= 1; f2 é 1 com o solo saturado e infinito no ponto de murcha."""
+    import fasst.module_canopy as mc
+    orig, razao = mc.canopy_moist, {}
+
+    def cm(state, ncsnow, lai, *a):
+        r = orig(state, ncsnow, lai, *a)
+        razao.setdefault(sat, []).extend(float(r[3][i] * lai[i] / state.veg_prp[state.vegh_type, 1]) for i in (1, 2, 3))
+        return r
+
+    mc.canopy_moist = cm
+    try:
+        for sat in (0.98, 0.0272):                                    # 0,0272 da porosidade: o ponto de murcha do SP
+            _dossel("alta", horas=1, umidade=sat)
+    finally:
+        mc.canopy_moist = orig
+    umido, seco = min(razao[0.98]), min(razao[0.0272])
+    return umido >= 0.99 and seco >= 100.0 * umido, (
+        f"alta: resistência estomática / (rsmin/LAI) de no mínimo {umido:.3g} com o solo saturado (limite 1) e {seco:.3g} no ponto de "
+        "murcha (limite 100 vezes a do saturado)")
+
+
 def teste_folha_fechada_dossel():
     # Folha mais quente que o ar (que não passa da saturação) não recebe orvalho, com os estômatos abertos ou fechados.
     le = [float(r[5][i]) * 2.45e6 for x, tai, r in _alta_sondada(56) for i in (1, 2, 3)
@@ -1468,7 +1490,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("45 energia da sublimação", teste_energia_da_sublimacao, True),
           ("46 degelo no solo cheio", teste_degelo_no_solo_cheio, True),
           ("47 chuva abaixo da condutividade saturada", teste_chuva_abaixo_de_ks, True),
-          ("48 camadas em série", teste_camadas_em_serie, True)]
+          ("48 camadas em série", teste_camadas_em_serie, True),
+          ("49 estômatos do dossel", teste_estomatos_dossel, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

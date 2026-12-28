@@ -1342,8 +1342,9 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
 
         state.trmhm += state.frh[i]
         f2a += state.rk[state.vegh_type, i] * state.soil_moist[i]
-        min_wat += state.nsoilp[i, 16]
-        max_wat += state.nsoilp[i, 17]
+        # com o peso das raízes, como f2a: ver module_lowveg
+        min_wat += state.rk[state.vegh_type, i] * state.nsoilp[i, 16]
+        max_wat += state.rk[state.vegh_type, i] * state.nsoilp[i, 17]
 
     ff = 1.0
     state.trmhm = 1.5e-7 * state.sigfh * ff * state.trmhm                            # m/s
@@ -1357,8 +1358,7 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
 
     # _fdiv: max_wat==min_wat é possível -- ver a mesma protecao em module_lowveg.py
     f2 = max(0.0, min(1.0, _fdiv(f2a - min_wat, max_wat - min_wat)))
-    if f2 > EPS:
-        f2 = 1.0 / f2
+    f2 = 1.0 / max(f2, 1e-6)                                              # sem água, estômatos fechados: ver module_lowveg
 
     for i in range(1, ncsnow + 1):
         c2 = rh_prof[i] * 1e-2
