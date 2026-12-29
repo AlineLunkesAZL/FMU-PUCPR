@@ -1405,9 +1405,9 @@ def teste_camadas_em_serie():
     """Areia (SP) sobre outra camada, tudo saturado e com a mesma carga: entre os nós das duas passa a condutividade em série, a média
     harmônica das saturadas (Freeze e Cherry, 1979). Sobre concreto (tipo 20, Ks = 1e-10 cm/s) não passa quase nada."""
     razoes = []
-    for tipo in (12, 20):                                              # argila (CH) e concreto (CO)
+    for tipo, espessura in ((12, 0.05), (20, 0.3)):                    # argila (CH) e concreto (CO)
         p = parametros("A")
-        p.layers = [SoilLayer(6, 0.3), SoilLayer(tipo, 1.7)]
+        p.layers = [SoilLayer(6, espessura), SoilLayer(tipo, 2.0 - espessura)]
         m = FasstStep(p, forcante(0, 15.0))
         m.step(None)
         st, n = m.state, m.state.nnodes
@@ -1415,8 +1415,8 @@ def teste_camadas_em_serie():
         for i in range(1, n + 1):
             st.soil_moist[i], st.ice[i], st.phead[i], st.stt[i] = float(st.nsoilp[i][9]), 0.0, 0.0, TREF + 15.0
         fm.flow_param(st, 1, 0.0, 0.0, 0.0, st.nz, st.delzs)
-        ks, d = [float(st.nsoilp[i][7]) * 1e-2 * (0.53888 + 0.02096 * 15.0) for i in (j - 1, j)], [float(st.delzs[i]) for i in (j - 1, j)]
-        serie = sum(d) / (d[0] / ks[0] + d[1] / ks[1])
+        ks = [float(st.nsoilp[i][7]) * 1e-2 * (0.53888 + 0.02096 * 15.0) for i in (j - 1, j)]
+        serie = 2.0 / (1.0 / ks[0] + 1.0 / ks[1])                       # a interface fica no meio entre os dois nós
         razoes.append(float(st.khl[j]) * float(st.nz[j] - st.nz[j - 1]) / serie)
     return all(abs(r - 1.0) <= 0.01 for r in razoes), (
         f"condutividade entre as camadas / em série: areia sobre argila {razoes[0]:.3f}, sobre concreto {razoes[1]:.3f} (limite 1 ± 0,01)")

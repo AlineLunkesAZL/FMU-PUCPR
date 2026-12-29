@@ -143,7 +143,8 @@ def _k_entre_nos(klh: np.ndarray, ks: np.ndarray, ice: np.ndarray, delz: np.ndar
     """Condutividade da agua liquida entre dois nos vizinhos (m/s).
 
     Condutividade saturada em serie (media harmonica, exata entre camadas) vezes a media aritmetica da
-    relativa, klh/ks. Num solo so, e a media aritmetica de klh, a do HYDRUS-1D (manual 4.17, eq. 7.1); a
+    relativa, klh/ks. Na serie o peso e a distancia de cada no a face (CLM5, eq. 2.6.8), igual dos dois lados
+    porque a face fica no meio; a espessura do no, delz, errava ate 25% entre camadas finas. Num solo so, e a media aritmetica de klh, a do HYDRUS-1D (manual 4.17, eq. 7.1); a
     separacao em duas medias e a do VS2DI (Szymkiewicz et al., 2015, Geologos 21(3):161-167). O Fortran
     usava a harmonica de klh: com o no de baixo seco ela vai a zero e segura a infiltracao (testes 47 e 48).
 
@@ -154,10 +155,8 @@ def _k_entre_nos(klh: np.ndarray, ks: np.ndarray, ice: np.ndarray, delz: np.ndar
     if ice[i] > EPS or ice[j] > EPS:
         den = klh[i] * delz[j] + klh[j] * delz[i]
         return klh[i] * klh[j] * (delz[i] + delz[j]) / den if den != 0.0 else 0.0
-    den = ks[i] * delz[j] + ks[j] * delz[i]
-    if den == 0.0:
-        return 0.0
-    return 0.5 * (klh[i] * ks[j] + klh[j] * ks[i]) * (delz[i] + delz[j]) / den
+    den = ks[i] + ks[j]
+    return (klh[i] * ks[j] + klh[j] * ks[i]) / den if den != 0.0 else 0.0
 
 
 def flow_param(
