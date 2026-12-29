@@ -1470,6 +1470,17 @@ def teste_agua_sobe_pelo_fundo():
                 f"{sobra:.1f} mm (mínimo 10); {len(m.fm.profile.nao_convergidos)} subpassos sem convergir")
 
 
+def teste_areia_sobre_silte():
+    """10 cm de areia (SP) sobre 50 cm de silte plástico (MH), com 160 mm de chuva em 8 h: a frente úmida é brusca e parte dos subpassos não
+    converge, sem nenhum nó cheio. A umidade sai do balanço dos fluxos, então nada some; e tudo a 15 °C, sem sol, não passa de 15 °C."""
+    h, m = _solo_nu_sintetico(10, [(0.0, 15.0), (2.0, 15.0)], lambda k: 15.0, lambda k: 20.0 if 1 <= k < 9 else 0.0,
+                              [SoilLayer(6, 0.1), SoilLayer(13, 0.5)])
+    erro = max((x[1] for x in h), key=abs)
+    ok = abs(erro) <= 0.1 and max(m.t_max) <= 15.05
+    return ok, (f"maior erro da água {erro:+.3f} mm (limite 0,1); solo até {max(m.t_max):.2f} °C (limite 15,05); "
+                f"{len(m.fm.profile.nao_convergidos)} subpassos sem convergir")
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
@@ -1519,7 +1530,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("47 chuva abaixo da condutividade saturada", teste_chuva_abaixo_de_ks, True),
           ("48 camadas em série", teste_camadas_em_serie, True),
           ("63 substrato cheio sobre a laje", teste_substrato_cheio_sobre_laje, True),
-          ("64 água que sobe pelo fundo", teste_agua_sobe_pelo_fundo, True)]
+          ("64 água que sobe pelo fundo", teste_agua_sobe_pelo_fundo, True),
+          ("65 areia sobre silte", teste_areia_sobre_silte, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

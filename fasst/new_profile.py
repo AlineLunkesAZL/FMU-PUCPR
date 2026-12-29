@@ -671,8 +671,8 @@ def _infiltrar(state: FasstState, save: NewProfileState, chega: float, plimit: f
 
 def _limitar_fluxos(
     state: FasstState, sm_old: np.ndarray, iceo: np.ndarray, vino: np.ndarray, sinkro: np.ndarray, qbot: float
-) -> tuple[bool, float]:
-    """Nó de solo cheio não recebe mais água do que cabe nele. Devolve se algum fluxo mudou e o que sobra no topo (m/s).
+) -> float:
+    """Nó de solo cheio não recebe mais água do que cabe nele. Devolve o que sobra no topo (m/s).
 
     No solo saturado a água e a matriz não comprimem: a pressão sobe até o fluxo que entra igualar o que sai. O modelo não
     tem carga positiva (`head` para em 0), e a gravidade seguia empurrando água para o nó cheio; `soil_moisture` a cortava
@@ -702,7 +702,6 @@ def _limitar_fluxos(
         state.flowl[i + 1] += calor
         state.khu[i] = state.khl[i + 1] = 0.0
 
-    mudou = False
     face = [qbot]                                                        # fluxo da face de cima de cada nó, para cima
     for i in range(1, n):
         face.append(face[-1] + float(state.vin[i]))
@@ -710,16 +709,14 @@ def _limitar_fluxos(
         corta = min(sobra(i), face[i - 1])
         if corta > 0.0 and solo[i - 1]:
             muda_face(i - 1, -corta)
-            mudou = True
     for i in range(1, n):
         dq = sobra(i)
         if dq > 0.0 and solo[i + 1]:
             muda_face(i, dq)
-            mudou = True
     volta = max(0.0, sobra(n))
     state.vin[n] += volta
     state.flowu[n] += rc[n] * volta
-    return mudou or volta > 0.0, volta
+    return volta
 
 
 def new_profile(
@@ -1769,7 +1766,6 @@ def new_profile(
 
         iter_ = 0
         iflag = 0
-        limitou = False
         errorm = 1.1e0 * _ALLOWERRORM
         errort = 1.1e0 * _ALLOWERRORT
         sert = rhs_errort
@@ -1864,7 +1860,7 @@ def new_profile(
             save.x1[4] = mixrg
 
             if infiltra:
-                limitou = _limitar_fluxos(state, sm_old, iceo, vino, sinkro, qbot)[0] or limitou
+                _limitar_fluxos(state, sm_old, iceo, vino, sinkro, qbot)
 
             if errorm > _ALLOWERRORM:
                 rhs_errorm, errorm, smerror, sert1 = soil_moisture_fn(
@@ -2143,19 +2139,17 @@ def new_profile(
             _evaporar_do_gelo(state, evaprate, delzt[nnodes])
 
         if infiltra:
-            mudou, volta = _limitar_fluxos(state, sm_old, iceo, vino, sinkro, qbot)
-            limitou = limitou or mudou
+            volta = _limitar_fluxos(state, sm_old, iceo, vino, sinkro, qbot)
             save.qtop -= volta
             qtop -= volta
             state.hpond = _round20(state.hpond + volta * state.deltat_fasst)
-            if limitou:
-                # A umidade sai do balanço do subpasso, como no nó com gelo: o que o Newton deixou de diferença sumiria.
-                for i in range(1, nnodes + 1):
-                    if state.ntype[i] <= 25 and state.ice[i] <= EPS and iceo[i] <= EPS:
-                        sm = (sm_old[i] - 0.5 * (state.vin[i] + vino[i]) * state.deltat_fasst / state.delzs[i]
-                              - 0.5 * (state.sinkr[i] + sinkro[i]))
-                        state.soil_moist[i] = min(max(sm, state.nsoilp[i, 15]), state.nsoilp[i, 24])
-                        state.phead[i] = head(state, i, state.soil_moist[i])
+            # A umidade sai do balanço do subpasso, como no nó com gelo: o que o Newton deixou de diferença sumiria.
+            for i in range(1, nnodes + 1):
+                if state.ntype[i] <= 25 and state.ice[i] <= EPS and iceo[i] <= EPS:
+                    sm = (sm_old[i] - 0.5 * (state.vin[i] + vino[i]) * state.deltat_fasst / state.delzs[i]
+                          - 0.5 * (state.sinkr[i] + sinkro[i]))
+                    state.soil_moist[i] = min(max(sm, state.nsoilp[i, 15]), state.nsoilp[i, 24])
+                    state.phead[i] = head(state, i, state.soil_moist[i])
 
         for i in range(1, ntot + 1):
             y[1, i] = state.stt[i]
