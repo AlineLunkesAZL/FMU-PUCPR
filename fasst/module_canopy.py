@@ -1223,6 +1223,15 @@ def radiosity(num_layers, Sij, psi):
 # ---------------------------------------------------------------------------
 # 3/22  canopy_moist -- interceptacao de chuva/neve, derretimento na folhagem, evapotranspiracao
 # ---------------------------------------------------------------------------
+def precipitacao(state):
+    """(chuva, neve) acima do dossel no registro, em m de água (dmet1 6 e 7 já são por registro)."""
+    d, m = state.dmet1[state.iw], state.met[state.iw]
+    pt, pt2 = _aint(m[MetCol.PT]), _aint(m[MetCol.PT2])
+    chuva = float(d[6]) if pt in (2, 4) else 0.0
+    neve = (float(d[6]) if pt == 3 else 0.0) + (float(d[7]) if pt2 == 3 else 0.0)
+    return chuva, neve
+
+
 def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
     """
     Calcula evaporação/condensação do dossel e interceptação de precipitação
@@ -1333,15 +1342,12 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
         max_wets[i] = _anint(max_wets[i], 20)
 
         if i == 1:
-            if _aint(state.met[state.iw, MetCol.PT]) == 2 or _aint(state.met[state.iw, MetCol.PT]) == 4:   # chuva
-                precip[i] = state.dmet1[state.iw, 6] * state.timstep                   # m/passo (hora parcial)
-            elif _aint(state.met[state.iw, MetCol.PT]) == 3:                          # neve
-                precip1[i] = state.dmet1[state.iw, 6] * state.timstep
-            elif _aint(state.met[state.iw, MetCol.PT2]) == 3:                         # neve
-                precip1[i] = state.dmet1[state.iw, 7] * state.timstep
+            precip[i], precip1[i] = precipitacao(state)
         else:
-            precip[i] = max(0.0, precip[i - 1] - stcl[i - 1])
-            precip1[i] = max(0.0, precip1[i - 1] - stcs[i - 1])
+            # TR-04-25, p. 29: Pr(i) = Pr(i−1) − I(i−1) + D(i−1). O Fortran descontava a lâmina acumulada e perdia o que
+            # goteja: com a folha molhada a chuva sumia antes do solo.
+            precip[i] = max(0.0, precip[i - 1] - interc[i - 1] + drip[i - 1])
+            precip1[i] = max(0.0, precip1[i - 1] - interc1[i - 1] + drip1[i - 1])
         precip[i] = _anint(precip[i], 20)
         precip1[i] = _anint(precip1[i], 20)
 
@@ -1353,7 +1359,7 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
         if precip[i] > 0.0:                                                  # chuva
             interc[i] = precip[i] * (1.0 - math.exp(-t1)) * sigfhi[i]            # m
             interc[i] = max(0.0, min(interc[i], max_wetl[i]))
-        elif precip1[i] > 0.0:                                               # neve
+        if precip1[i] > 0.0:                                                 # neve
             interc1[i] = precip1[i] * (1.0 - math.exp(-t1)) * sigfhi[i]          # m
             interc1[i] = max(0.0, min(interc1[i], max_wets[i]))
 
@@ -1375,7 +1381,7 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
                 kths = 0.138 - 1.01 * pdens1 + 3.233 * pdens1 * pdens1
                 kths = min(max(0.138, kths), 1.0)
             meltc[i] = _fdiv(kths, stcs[i]) * tai[i] * state.timstep * 3.6e3 / (pdens1 * LHFUS)
-            meltc[i] = max(0.0, min(stcs[i] * pdens / pdens1, meltc[i]))
+            meltc[i] = max(0.0, min(stcs[i], meltc[i]))                     # m de água, como stcs
             meltc[i] = _anint(meltc[i], 20)
             stcs[i] = stcs[i] - meltc[i]
         stcs[i] = _anint(stcs[i], 20)
@@ -1386,6 +1392,10 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
             stcl[i] = max_wetl[i]
         drip[i] = _anint(drip[i], 20)
         stcl[i] = _anint(stcl[i], 20)
+
+    # o que passa pelo dossel antes do orvalho, que goteja no laço abaixo
+    rain = precip[ncsnow] - interc[ncsnow] + drip[ncsnow]
+    snow = precip1[ncsnow] - interc1[ncsnow] + drip1[ncsnow]
 
     # raízes ------------------------------------------------------------------
     state.trmhm = 0.0                                                          # taxa máx. de transpiração (m/s)
@@ -1487,14 +1497,12 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
 
         if neve:
             stcs[i] = min(lamina, cap)
-            drip1[i] += max(0.0, lamina - cap)
+            snow += max(0.0, lamina - cap)
         else:
             stcl[i] = min(lamina, cap)
-            drip[i] += max(0.0, lamina - cap)
+            rain += max(0.0, lamina - cap)
 
-        drip[i] = max(0.0, _anint(drip[i], 20))
         stcl[i] = max(0.0, _anint(stcl[i], 20))
-        drip1[i] = max(0.0, _anint(drip1[i], 20))
         stcs[i] = max(0.0, _anint(stcs[i], 20))
 
         ef[i] = rhoaf * lai[i] * cf * ful[i] * rpp * (qaf - mixrf)           # kg/m^2*s
@@ -1519,10 +1527,10 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
         dpheat[i] = -1e-2 * sigfhi[i] * (sheatcw * pdens * interc[i] + sheatcs * pdens1 * interc1[i])
         dpheat[i] = _anint(dpheat[i], 20)
 
-    rain = max(0.0, (precip[ncsnow] + drip[ncsnow]))                       # m
+    rain = max(0.0, rain)                                                  # m
     rain = _anint(rain, 20)
 
-    snow = max(0.0, (precip1[ncsnow] + drip1[ncsnow]))                     # m
+    snow = max(0.0, snow)                                                  # m
     snow = _anint(snow, 20)
 
     tot_ep = _anint(tot_ep, 15)
@@ -1846,6 +1854,9 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
         # é a lâmina máxima (mm), não o SAI: sem folhas, esses caules absorviam radiação sem trocar calor com o ar.
         sai[i] = 0.0
 
+    if sigfh <= EPS:                # sem folhas ou com fração 0 não há camada a resolver
+        ncsnow = 0
+
     if ncsnow != 0:
         # determina o material da superfície (solo) e ajusta parâmetros
         psi[ncsnow + 1] = (1.0 - state.sigfl) * psi[NCLAYERS + 1] + state.sigfl * state.albf   # albedo da superfície
@@ -1934,8 +1945,13 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
 
     if ncsnow < NCLAYERS:
         if ncsnow == 0:
+            # sem dossel acima da neve, ou sem folhas: tudo passa, com a água que estava nele, e nada transpira
             aground = 1.0
             bgr = lw
+            rain, snow = precipitacao(state)
+            rain += sum(state.storcl[1:NCLAYERS + 1])
+            snow += sum(state.storcs[1:NCLAYERS + 1])
+            state.etrh = 0.0
         for i in range(ncsnow + 1, NCLAYERS + 1):
             state.storcl[i] = 0.0
             state.storcs[i] = 0.0

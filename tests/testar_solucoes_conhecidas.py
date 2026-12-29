@@ -97,7 +97,7 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    folha (sflux.py:487, lh·(q_af − r1·q_sat) com r1 = rpp): o latente recebido não pode passar
    do que o orvalho permite, lh·(q_af − q_sat). Passava em 94 W/m² nas primeiras 36 h (Etapa 7).
    Passa desde a Fase 3.
-22 a 60. Convergência, congelamento, rasteira, água, troca com vento fraco e dossel: a lista está em
+22 a 61. Convergência, congelamento, rasteira, água, troca com vento fraco e dossel: a lista está em
    tests/README.md, e o critério de cada um, na docstring da função.
 
 Uma FALHA ESPERADA documenta um erro do código atual sem deixar o CI vermelho. Se o teste
@@ -1039,6 +1039,54 @@ def teste_troca_do_dossel_na_calmaria():
         f"{100 * dif:.0f} % de diferença (limite 1 %)")
 
 
+def _agua_do_dossel(densidade, dt, horas, ta, tipo, altura=999.0, neve_m=0.0):
+    """Precipitação de 2 mm/h sobre a alta: (precipitação, o que chega ao solo, variação da lâmina, evaporação da lâmina), em mm.
+    tipo: 2 chuva, 3 neve; na segunda metade, sem precipitação e a +2 °C."""
+    from fasst.fasst_step import HighVegetation
+    p = parametros("B")
+    p.low_veg = LowVegetation(0)
+    p.high_veg = HighVegetation(3, canopy_height_m=altura, density=densidade)
+    p.timstep, p.snow_m = dt, neve_m
+    p.initial_temperatures = [(0.0, ta), (2.0, ta)]
+    cm0, reg = fm.canopy_met, {}
+
+    def cm(state, *a):
+        d, antes = state.dmet1[state.iw], sum(float(v) for v in state.storcl[1:4]) + sum(float(v) for v in state.storcs[1:4])
+        entra = float(d[6]) + float(d[7])
+        cm0(state, *a)
+        depois = sum(float(v) for v in state.storcl[1:4]) + sum(float(v) for v in state.storcs[1:4])
+        evapora = (-float(state.cevap[state.iw]) / 1000.0 - float(state.etrh)) * dt * 3600.0
+        reg[state.iw] = [1e3 * v for v in (entra, float(d[6]) + float(d[7]), depois - antes, evapora)]
+
+    n = round(horas / dt)
+
+    def tempo(k):
+        chove = k < n // 2
+        f = forcante(0, ta if chove else 2.0, rh=95.0)
+        f.update({"PREC": 2.0 * dt, "PT": float(tipo)} if chove else {})
+        return f
+
+    fm.canopy_met = cm
+    try:
+        m = FasstStep(p, tempo(0))
+        for k in range(n):
+            m.step(None if k == 0 else tempo(k))
+    finally:
+        fm.canopy_met = cm0
+    return [sum(v) for v in zip(*reg.values())]
+
+
+def teste_agua_do_dossel():
+    """TR-04-25, p. 29: a chuva da camada de baixo é a de cima menos a interceptada mais a que goteja. O que cai no dossel chega ao
+    solo, fica na folha ou evapora dela; e com fração 0,1 pelo menos 90 % passa por fora."""
+    casos = (("chuva", (999.0, 1.0, 8, 15.0, 2)), ("fração 0,1", (0.1, 1.0, 8, 15.0, 2)), ("registro de 15 min", (0.1, 0.25, 2, 15.0, 2)),
+             ("neve e degelo", (999.0, 1.0, 6, -3.0, 3)), ("dossel enterrado", (999.0, 1.0, 2, -3.0, 3, 0.5, 0.6)))
+    saida = [(nome, *_agua_do_dossel(*c)) for nome, c in casos]
+    ok = all(abs(p - s - g - e) <= 0.01 * p for _, p, s, g, e in saida) and all(saida[i][2] >= 0.9 * saida[i][1] for i in (1, 2))
+    return ok, "; ".join(f"{nome}: {p:.2f} mm = solo {s:.2f} + folha {g:.2f} + evaporação {e:.2f}, falta {p - s - g - e:+.2f}"
+                         for nome, p, s, g, e in saida) + " (limite 1 %)"
+
+
 def teste_newton_do_dossel():
     """Dia quente, calmo e seco (35 °C, 900 W/m²), em que o Newton anda devagar no fim: a solução não pode ser trocada pela
     temperatura do ar por falta de iterações."""
@@ -1723,7 +1771,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("57 inclinação das folhas", teste_inclinacao_das_folhas, True),
           ("58 emissão do mesmo registro", teste_emissao_do_mesmo_registro, True),
           ("59 dossel sem folhas", teste_dossel_sem_folhas, True),
-          ("60 calmaria no dossel", teste_troca_do_dossel_na_calmaria, True)]
+          ("60 calmaria no dossel", teste_troca_do_dossel_na_calmaria, True),
+          ("61 água do dossel", teste_agua_do_dossel, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
