@@ -577,7 +577,7 @@ def initprofile(
     # =================================================================
     # A face entre dois nos, e nao um no, cai em cada interface entre camadas. O Fortran punha o no na interface e o dava inteiro a
     # camada de cima: metade do volume dele ficava na de baixo (teste 65). As faces ficam no meio entre os nos (HYDRUS-1D, manual 4.17,
-    # eq. 7.1), e cada no tem um material so (secao 10.2): o no da interface vira dois, a mesma distancia dela. Um terco do menor vao
+    # secao 7.1), e cada no tem um material so (secao 10.2): o no da interface vira dois, a mesma distancia dela. Um terco do menor vao
     # vizinho deixa os tres espacamentos iguais ali, e a ordem se mantem mesmo numa camada fina, com interface dos dois lados.
     # =================================================================
     prof = [float(z) for z in state.nz[1:nnodes + 1]]
@@ -1080,23 +1080,27 @@ def initprofile(
     deltatt = 0.0
     deltatm = 0.0
     for i in range(1, nnodes + 1):
+        # Os nos de cima e de fundo sao fronteiras: o volume e meio espacamento (HYDRUS-1D, manual 4.17, secao 7.3;
+        # teste 66). O Fortran usava o espacamento inteiro, que segue em `dz`, o do criterio de estabilidade: com meio volume e um
+        # vizinho so, a difusao explicita tem o limite do no do meio com esse espacamento.
         if i == 1:
-            state.delzs[i] = (state.nz[i + 1] - state.nz[i])                          # m
+            dz = state.nz[i + 1] - state.nz[i]                                        # m
         elif i == nnodes:
-            state.delzs[i] = (state.nz[i] - state.nz[i - 1])                          # m
+            dz = state.nz[i] - state.nz[i - 1]                                        # m
         else:
-            state.delzs[i] = 0.5 * (state.nz[i + 1] - state.nz[i - 1])                # m
-        state.delzs[i] = _anint(state.delzs[i], 5)
+            dz = 0.5 * (state.nz[i + 1] - state.nz[i - 1])                            # m
+        dz = _anint(dz, 5)
+        state.delzs[i] = 0.5 * dz if i in (1, nnodes) else dz                          # m
         state.delzsi[i] = state.delzs[i]
 
         # deltatt NAO e reiniciado a cada iteracao (igual ao Fortran): se
         # dabs(grthcond[i])<=eps, o valor da iteracao anterior e reaproveitado.
         if abs(state.grthcond[i]) > EPS:
-            deltatt = 0.45 * state.delzs[i] * state.delzs[i] * state.grspheat[i] / state.grthcond[i]
+            deltatt = 0.45 * dz * dz * state.grspheat[i] / state.grthcond[i]
         mindeltat = min(mindeltat, deltatt)                             # s
 
         if abs(state.nsoilp[i][7]) > EPS and state.ntype[i] < 20:
-            deltatm = 0.45 * state.delzs[i] * state.delzs[i] * state.nsoilp[i][9] / (
+            deltatm = 0.45 * dz * dz * state.nsoilp[i][9] / (
                 state.nsoilp[i][7] * 1e-2 * abs(head(state, i, state.nsoilp[i][17]))
             )                                                              # s
             mindeltatm = min(mindeltatm, deltatm)

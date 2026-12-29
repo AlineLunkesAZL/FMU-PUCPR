@@ -22,7 +22,7 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    tem de falhar. Rode com --sinal-antigo para ver.
 4. Resfriamento só por LW. Sem sol, sem vento e com ar seco: a variação da entalpia da coluna
    tem de seguir o saldo de onda longa (até 11 %), e o sensível mais o latente têm de ser pequenos.
-   A entalpia usa os volumes de controle do soil_tmp (delzs, e o espaçamento inteiro no topo).
+   A entalpia usa os volumes de controle do soil_tmp (delzs; meio espaçamento no topo e no fundo).
    Passa desde as correções B1 e B11.
 5. Princípio do máximo. No caso 3, nenhum nó pode passar de max(T0, T_ar).
    Passa desde a mudança de fase por entalpia (B2/B4), com o subpasso de 300 s e com o de 42 s (D1).
@@ -180,12 +180,9 @@ def prof(st, i):
 
 
 def entalpia(st):
-    """Entalpia da coluna com os volumes que o soil_tmp usa: delzs, e meio espaçamento no fundo e no topo (B8, C4)."""
-    n = st.nnodes
-    dz = [float(st.delzs[i]) for i in range(1, n)] + [0.5 * float(st.nz[n] - st.nz[n - 1])]
-    dz[0] *= 0.5
-    return sum(dz[j] * (float(st.grspheat[j + 1]) * (float(st.stt[j + 1]) - TREF)
-                        - RHO_GELO * LHFUS * float(st.ice[j + 1])) for j in range(n))
+    """Entalpia da coluna com os volumes que o soil_tmp usa (delzs; meio espaçamento no fundo e no topo, B8 e C4)."""
+    return sum(float(st.delzs[i]) * (float(st.grspheat[i]) * (float(st.stt[i]) - TREF)
+                                     - RHO_GELO * LHFUS * float(st.ice[i])) for i in range(1, st.nnodes + 1))
 
 
 def nucleo_conducao(K, C, q_sup, q_fundo_para_cima):
@@ -446,7 +443,9 @@ def _agua_nas_fronteiras(caso):
 
 def teste_subpasso_estavel():
     st, n = _rasteira_caso_b(1)
-    lim = min(0.45 * float(st.delzs[i]) ** 2 * float(st.grspheat[i]) / float(st.grthcond[i])
+    # nas fronteiras o volume é meio espaçamento e só há um vizinho: o limite é o do espaçamento inteiro, 2·delzs
+    dz = [0.0] + [float(st.delzs[i]) * (2.0 if i in (1, n) else 1.0) for i in range(1, n + 1)]
+    lim = min(0.45 * dz[i] ** 2 * float(st.grspheat[i]) / float(st.grthcond[i])
               for i in range(1, n + 1) if abs(float(st.grthcond[i])) > 1e-12)
     ok = float(st.deltati) <= lim
     return ok, f"subpasso {float(st.deltati):g} s, critério do próprio initprofile {lim:.1f} s"
@@ -710,13 +709,14 @@ def teste_interceptacao():
 
 def _lamina_na_folha(lamina, horas):
     """Caso B com `lamina` (m) posta na folha antes da hora 1. Devolve, da hora 1 em diante e em mm: chuva bruta,
-    água que entra no solo pela infiltração (qtop), água que a lâmina evapora, e as lâminas inicial e final."""
+    água que chega ao solo (infiltração, qtop, mais poça e escoamento), água que a lâmina evapora, e as lâminas inicial e final."""
     met = ler_met(MET)
     m = FasstStep(parametros("B"), registro(met[0]))
     m.step(None)
     st = m.state
     st.storll = lamina
-    q, ev, sub = {}, {}, [0]
+    fica = lambda: float(st.hpond) + m.fm.profile.escoamento  # noqa: E731
+    q, ev, sub, fica0 = {}, {}, [0], fica()
     se, fp = npm.surfenergy, fm.flow_param
 
     def _se(s, ii, *a, **k):
@@ -737,12 +737,12 @@ def _lamina_na_folha(lamina, horas):
     finally:
         npm.surfenergy, fm.flow_param = se, fp
     chuva = sum(met[k]["prec"] for k in range(1, horas + 1))
-    return chuva, sum(q.values()) * 1e3, sum(v for (_, ii), v in ev.items() if ii >= 1) * 1e3, lamina * 1e3, st.storll * 1e3
+    return chuva, (sum(q.values()) + fica() - fica0) * 1e3, sum(v for (_, ii), v in ev.items() if ii >= 1) * 1e3, lamina * 1e3, st.storll * 1e3
 
 
 def teste_balanco_da_lamina():
-    """TR-04-25, eqs. 25 e 38: chuva + lâmina inicial = água no solo + evaporação da lâmina + lâmina final. A lâmina
-    começa em 5 mm, acima da capacidade: o excesso goteja e tem de chegar inteiro ao solo."""
+    """TR-04-25, eqs. 25 e 38: chuva + lâmina inicial = água que chega ao solo + evaporação da lâmina + lâmina final. A lâmina
+    começa em 5 mm, acima da capacidade: o excesso goteja e tem de chegar inteiro ao solo, onde infiltra, empoça ou escorre."""
     chuva, solo, evap, ini, fim = _lamina_na_folha(5e-3, 48)
     erro = chuva + ini - solo - evap - fim
     return abs(erro) <= 0.02 * (chuva + ini), (f"chuva {chuva:.2f} + lâmina inicial {ini:.2f} = solo {solo:.2f} + evaporação "
@@ -888,9 +888,7 @@ def teste_agua_no_congelamento():
     m = modelo([(0.0, 2.0), (2.0, 2.0)], 0.3, -10.0)
 
     def massa(st):
-        n = st.nnodes
-        dz = [float(st.delzs[i]) for i in range(1, n)] + [float(st.nz[n] - st.nz[n - 1])]
-        return sum(dz[j] * (1000.0 * float(st.soil_moist[j + 1]) + RHO_GELO * float(st.ice[j + 1])) for j in range(n))
+        return sum(float(st.delzs[i]) * (1000.0 * float(st.soil_moist[i]) + RHO_GELO * float(st.ice[i])) for i in range(1, st.nnodes + 1))
 
     for k in range(48):
         m.state.deltati, m.state.stepi = 300.0, 12
@@ -1450,6 +1448,30 @@ def teste_volume_das_camadas():
     return ok, f"pior: {pior[1]} (limite 1e-6 m)"
 
 
+def teste_agua_que_a_camada_guarda():
+    """No balanço da água, 15 cm de areia (SP) sobre concreto, com o fundo fechado, guardam espessura × porosidade quando enchem: 27 mm de
+    chuva em 3 h, para uma vaga de ~6 mm. Os nós de cima e de fundo da coluna são fronteiras e têm meio volume (HYDRUS-1D, seção 7.3)."""
+    camadas = [(6, 0.15), (20, 1.85)]
+    p = parametros("A")
+    p.layers = [SoilLayer(*c) for c in camadas]
+    p.initial_temperatures = [(0.0, 15.0), (2.0, 15.0)]
+    p.initial_moistures = [(0.0, 0.9), (2.0, 0.9)]
+    m = FasstStep(p, forcante(0, 15.0))
+    for k in range(4):
+        r = forcante(k, 15.0)
+        if k >= 1:
+            r["PREC"], r["PT"] = 9.0, 2.0
+        m.step(None if k == 0 else r)
+    st = m.state
+    areia = [i for i in range(1, st.nnodes + 1) if st.ntype[i] == 6]
+    guarda = sum(float((st.soil_moist[i] + st.ice[i]) * st.delzs[i]) for i in areia) * 1e3
+    cabe = 0.15 * float(st.nsoilp[areia[0], 24]) * 1e3
+    erros = [abs(sum(float(st.delzs[i]) for i in range(1, st.nnodes + 1) if st.ntype[i] == t) - e) for t, e in camadas]
+    ok = max(erros) <= 1e-6 and abs(guarda / cabe - 1.0) <= 0.01
+    return ok, (f"areia cheia guarda {guarda:.1f} mm; espessura × porosidade = {cabe:.1f} mm (limite 1 %); volumes a mais que a "
+                f"espessura: até {max(erros):.4f} m (limite 1e-6)")
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
@@ -1498,7 +1520,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("46 degelo no solo cheio", teste_degelo_no_solo_cheio, True),
           ("47 chuva abaixo da condutividade saturada", teste_chuva_abaixo_de_ks, True),
           ("48 camadas em série", teste_camadas_em_serie, True),
-          ("65 volume das camadas", teste_volume_das_camadas, True)]
+          ("65 volume das camadas", teste_volume_das_camadas, True),
+          ("66 água que a camada guarda", teste_agua_que_a_camada_guarda, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
