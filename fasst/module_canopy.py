@@ -1508,7 +1508,8 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
         if abs(lai[i]) <= EPS:
             chf[i] = 0.0
         else:
-            chf[i] = max(0.0, 1.1 * lai[i] * rhoaf * spheats(taf, Phase.DRY_AIR) * cf * ful[i])  # folhagem (W/m^2*K)
+            # W/m^2*K; os 2,0 são a troca sem vento, e0 (TR-04-25, eq. 60; o Fortran não tinha)
+            chf[i] = 2.0 + max(0.0, 1.1 * lai[i] * rhoaf * spheats(taf, Phase.DRY_AIR) * cf * ful[i])
         chf[i] = _anint(chf[i], 20)
 
         pheat[i] = (1e-2 * sigfhi[i]
@@ -1864,7 +1865,7 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
 
         # fator de correção logarítmico do vento
         wscorr = math.log((state.zh - zdc) / zo) / math.log((zu - zdc) / zo)
-        fmuh = fmu * wscorr                                                 # vento no topo do dossel
+        fmuh = max(2.0, fmu) * wscorr      # vento no topo do dossel; W' >= 2 m/s (TR-04-25, eq. 61 e seção 1.2.2)
         for i in range(1, ncsnow + 1):
             ful[i] = _anint(fmuh * wind_prof[i], 20)
 

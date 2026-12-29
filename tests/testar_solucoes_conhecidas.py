@@ -97,7 +97,7 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    folha (sflux.py:487, lh·(q_af − r1·q_sat) com r1 = rpp): o latente recebido não pode passar
    do que o orvalho permite, lh·(q_af − q_sat). Passava em 94 W/m² nas primeiras 36 h (Etapa 7).
    Passa desde a Fase 3.
-22 a 59. Convergência, congelamento, rasteira, água, troca com vento fraco e dossel: a lista está em
+22 a 60. Convergência, congelamento, rasteira, água, troca com vento fraco e dossel: a lista está em
    tests/README.md, e o critério de cada um, na docstring da função.
 
 Uma FALHA ESPERADA documenta um erro do código atual sem deixar o CI vermelho. Se o teste
@@ -1014,6 +1014,31 @@ def teste_dossel_sem_folhas():
         "fração do dossel, da tabela e informada (0,7): LAI 0,001: %.3f e %.3f (esperado 0 e 0); LAI 0,5: %.3f e %.3f (esperado 0,8 e 0,7)" % tuple(fr))
 
 
+def teste_troca_do_dossel_na_calmaria():
+    """TR-04-25, eqs. 60 e 61: aos 1,1·LAI·ρ·cp·Cf·W somam-se 2 W/m²K sem vento, e o vento acima do dossel é de no mínimo 2 m/s (W', seção
+    1.2.2). Coeficiente que feval recebe: com LAI 0,06, a 2 m/s, e com o LAI da tabela, a 0,2 e a 2 m/s."""
+    import fasst.module_canopy as mc
+    f0, visto = mc.feval, []
+
+    def feval(*a):
+        visto.append([float(v) for v in a[8][1:4]])
+        return f0(*a)
+
+    mc.feval, h = feval, []
+    try:
+        for tab, ws in (({5: 0.06, 6: 0.06}, 2.0), ({}, 0.2), ({}, 2.0)):
+            visto.clear()
+            _dossel_na_hora(tab, forcante(0, 15.0, ws=ws), 15.0)
+            h.append(visto[0])
+    finally:
+        mc.feval = f0
+    ralo, calmo, vento = h
+    dif = max(abs(a - b) / b for a, b in zip(calmo, vento))
+    return all(2.0 <= v <= 3.0 for v in ralo) and dif <= 0.01, (
+        "troca da folha do dossel: LAI 0,06 " + ", ".join(f"{v:.2f}" for v in ralo) + " W/m²K (esperado 2 a 3); a 0,2 m/s contra 2 m/s, "
+        f"{100 * dif:.0f} % de diferença (limite 1 %)")
+
+
 def teste_newton_do_dossel():
     """Dia quente, calmo e seco (35 °C, 900 W/m²), em que o Newton anda devagar no fim: a solução não pode ser trocada pela
     temperatura do ar por falta de iterações."""
@@ -1697,7 +1722,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("56 feixe direto no dossel", teste_feixe_direto_dossel, True),
           ("57 inclinação das folhas", teste_inclinacao_das_folhas, True),
           ("58 emissão do mesmo registro", teste_emissao_do_mesmo_registro, True),
-          ("59 dossel sem folhas", teste_dossel_sem_folhas, True)]
+          ("59 dossel sem folhas", teste_dossel_sem_folhas, True),
+          ("60 calmaria no dossel", teste_troca_do_dossel_na_calmaria, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
