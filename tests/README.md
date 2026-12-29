@@ -42,7 +42,7 @@ Com o sinal antigo do calor latente (no código do PR #15), o teste falha: 23/09
 
 ## `testar_solucoes_conhecidas.py`: soluções conhecidas
 
-Sessenta e um casos, cada um com alguns segundos a um minuto. A docstring do script (casos 1 a 21) e a de cada função (22 a 61) descrevem o caso e seu limite:
+Sessenta e dois casos, cada um com alguns segundos a um minuto. A docstring do script (casos 1 a 21) e a de cada função (22 a 62) descrevem o caso e seu limite:
 1. degrau de fluxo num meio semi-infinito (erfc);
 2. estado estacionário linear;
 3. avanço da frente de congelamento (Stefan);
@@ -100,7 +100,8 @@ Sessenta e um casos, cada um com alguns segundos a um minuto. A docstring do scr
 58. a emissão do solo que o dossel vê é a do mesmo registro;
 59. com LAI abaixo de 0,05 o dossel some, com a fração da tabela ou a informada (CLM 4.0, seção 2.3);
 60. troca da folha do dossel na calmaria: 2 W/m²K sem vento, somados, e vento de no mínimo 2 m/s acima dele (TR-04-25, eqs. 60 e 61);
-61. a chuva e a neve que caem no dossel chegam ao solo, ficam na folha ou evaporam dela (TR-04-25, p. 29).
+61. a chuva e a neve que caem no dossel chegam ao solo, ficam na folha ou evaporam dela (TR-04-25, p. 29);
+62. com o dobro da fração do dossel dobra o que ele muda no sol, na onda longa, no vento e na umidade que chegam ao solo (TR-04-25, eqs. 1 e 11).
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
 fluxo do fundo, para isolar a condução. Os casos 6 e 17 são FALHAS
@@ -108,7 +109,7 @@ ESPERADAS: o 6 espera a nova estrutura do substrato, e o 17 supõe a mista como 
 a monta empilhada (a rasteira sob o dossel, TR-04-25, seção 3); a escolha é do grupo. O script
 sai com 0 enquanto eles falham, e com 1 se um deles passar, para que a marcação seja retirada junto com a correção.
 Os casos 1, 3, 4, 5 e 8 passam desde as correções da Fase 1 e da mudança de fase por entalpia, e
-os casos 11, 12 e 14 desde as correções do dossel da Etapa 6. Os casos 7, 23, 31 e 32 passam desde a Fase 4, e o 8b e o 8c, com rasteira, também. Os casos 33 a 36 passam desde a D4. Os casos 13, 15, 16, 18, 20 e 49 a 61 passam desde a Fase 5 (o dossel). Os casos 9, 10 e 37 a 46 passam desde as correções da água, e o 47, desde a média da condutividade entre os nós. O 48 já passava: ele impede trocar essa média por uma aritmética simples.
+os casos 11, 12 e 14 desde as correções do dossel da Etapa 6. Os casos 7, 23, 31 e 32 passam desde a Fase 4, e o 8b e o 8c, com rasteira, também. Os casos 33 a 36 passam desde a D4. Os casos 13, 15, 16, 18, 20 e 49 a 62 passam desde a Fase 5 (o dossel). Os casos 9, 10 e 37 a 46 passam desde as correções da água, e o 47, desde a média da condutividade entre os nós. O 48 já passava: ele impede trocar essa média por uma aritmética simples.
 `--sinal-antigo` roda o caso 3 com o calor latente ao contrário na mudança de fase (congelar esfria o
 nó) e sai com 0 se o caso falhar, como deve.
 

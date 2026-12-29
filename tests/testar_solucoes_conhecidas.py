@@ -1089,6 +1089,19 @@ def _agua_do_dossel(densidade, dt, horas, ta, tipo, altura=999.0, neve_m=0.0):
     return [sum(v) for v in zip(*reg.values())]
 
 
+def teste_ponderacao_do_dossel():
+    """O solo recebe (1 − σ)·livre + σ·sob o dossel (TR-04-25, eqs. 1 e 11): com o dobro da fração, 0,8 contra 0,4, o que o dossel muda
+    em cada forçante dobra. O vento sob o dossel e a temperatura das folhas dependem um pouco da fração, daí os 5 %."""
+    f = forcante(0, 10.0, ws=3.0, rh=50.0, eps_ceu=0.7)
+    f.update(TSOL=800.0, DIR=600.0, DIF=200.0, ZEN=30.0)
+    livre = {1: 800.0, 9: 600.0, 2: 0.7 * SIGMA * (10.0 + TREF) ** 4, 3: 3.0, 5: 50.0}                 # a própria forçante
+    meio, dobro = (_dossel_na_hora({5: 6.0, 6: 6.0}, f, 10.0, densidade=s)[1] for s in (0.4, 0.8))
+    nomes = {1: "sol", 9: "sol direto", 2: "onda longa", 3: "vento", 5: "umidade do ar"}
+    razao = {n: (dobro[c] - livre[c]) / (meio[c] - livre[c]) if meio[c] != livre[c] else 0.0 for c, n in nomes.items()}
+    return all(abs(r - 2.0) <= 0.1 for r in razao.values()), (
+        "efeito do dossel no solo, fração 0,8 / fração 0,4: " + ", ".join(f"{n} {r:.2f}" for n, r in razao.items()) + " (esperado 2, 5 %)")
+
+
 def teste_agua_do_dossel():
     """TR-04-25, p. 29: a chuva da camada de baixo é a de cima menos a interceptada mais a que goteja. O que cai no dossel chega ao
     solo, fica na folha ou evapora dela; e com fração 0,1 pelo menos 90 % passa por fora."""
@@ -1793,7 +1806,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("58 emissão do mesmo registro", teste_emissao_do_mesmo_registro, True),
           ("59 dossel sem folhas", teste_dossel_sem_folhas, True),
           ("60 calmaria no dossel", teste_troca_do_dossel_na_calmaria, True),
-          ("61 água do dossel", teste_agua_do_dossel, True)]
+          ("61 água do dossel", teste_agua_do_dossel, True),
+          ("62 ponderação pela fração", teste_ponderacao_do_dossel, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
