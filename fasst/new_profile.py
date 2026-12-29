@@ -669,7 +669,9 @@ def _infiltrar(state: FasstState, save: NewProfileState, chega: float, plimit: f
     return q
 
 
-def _limitar_fluxos(state: FasstState, sm_old: np.ndarray, vino: np.ndarray, sinkro: np.ndarray, qbot: float) -> tuple[bool, float]:
+def _limitar_fluxos(
+    state: FasstState, sm_old: np.ndarray, iceo: np.ndarray, vino: np.ndarray, sinkro: np.ndarray, qbot: float
+) -> tuple[bool, float]:
     """Nó de solo cheio não recebe mais água do que cabe nele. Devolve se algum fluxo mudou e o que sobra no topo (m/s).
 
     No solo saturado a água e a matriz não comprimem: a pressão sobe até o fluxo que entra igualar o que sai. O modelo não
@@ -685,7 +687,8 @@ def _limitar_fluxos(state: FasstState, sm_old: np.ndarray, vino: np.ndarray, sin
     rc = [0.0] + [spheats(state.stt[i], Phase.WATER) * dense(state.stt[i], 0.0, Phase.WATER) for i in range(1, n + 1)]
 
     def sobra(i: int) -> float:
-        cabe = max(0.0, float(state.nsoilp[i, 24] - sm_old[i] - state.ice[i])) * state.delzs[i] / dt
+        # o gelo é o do começo do subpasso, como sm_old: no fim, `_mudar_fase` já passou parte de um para o outro
+        cabe = max(0.0, float(state.nsoilp[i, 24] - sm_old[i] - iceo[i])) * state.delzs[i] / dt
         entra = -state.vin[i] - state.sinkr[i] * state.delzs[i] / dt
         por_entrar = 0.5 * (-vino[i] - sinkro[i] * state.delzs[i] / dt)
         return _round20(float(entra + por_entrar - cabe)) if solo[i] else 0.0
@@ -1861,7 +1864,7 @@ def new_profile(
             save.x1[4] = mixrg
 
             if infiltra:
-                limitou = _limitar_fluxos(state, sm_old, vino, sinkro, qbot)[0] or limitou
+                limitou = _limitar_fluxos(state, sm_old, iceo, vino, sinkro, qbot)[0] or limitou
 
             if errorm > _ALLOWERRORM:
                 rhs_errorm, errorm, smerror, sert1 = soil_moisture_fn(
@@ -2140,7 +2143,7 @@ def new_profile(
             _evaporar_do_gelo(state, evaprate, delzt[nnodes])
 
         if infiltra:
-            mudou, volta = _limitar_fluxos(state, sm_old, vino, sinkro, qbot)
+            mudou, volta = _limitar_fluxos(state, sm_old, iceo, vino, sinkro, qbot)
             limitou = limitou or mudou
             save.qtop -= volta
             qtop -= volta
