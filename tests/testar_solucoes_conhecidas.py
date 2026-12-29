@@ -60,45 +60,44 @@ Os testes 3 a 5 usam o modelo inteiro, com forçante sintética de solo nu.
    absorvido pelas folhas ou pelo solo. A matriz Sij sai de fmatrix como [fonte, destino], e
    radiosity, feval e output a leem como [destino, fonte]: o dossel absorvia 1,5 vez o que o céu
    manda (Etapa 6). Corrigido (Sij transposta em smatrix): passa.
-13. Ar dentro do dossel. canopy_met (module_canopy.py:1866) faz tai = ta[°C]·fator do perfil,
-   e o desvio em relação ao ar acima depende da origem da escala. FALHA ESPERADA: com o ar a
-   0 °C o desvio é 0; a 20 °C, de dia, é de −2,1 K (Etapa 6).
+13. Ar dentro do dossel. canopy_met fazia tai = ta[°C]·fator do perfil, e o desvio em relação ao
+   ar acima dependia da origem da escala: 0 com o ar a 0 °C, −2,1 K a 20 °C, de dia (Etapa 6).
+   Passa desde a Fase 5: o ar de cada camada parte do ar acima do dossel (Deardorff).
 14. Transmissão difusa do dossel. Sem colisão, a transmissão difusa de um dossel de folhas
    esféricas é a de Beer-Lambert, 2∫exp(−G·ΣΩ(LAI+SAI)/μ)·μ dμ, com G = 0,5. O modelo dava 4 vezes
    mais (0,32 contra 0,076), pelo caso 11 e pelo teto t1 <= 1 da espessura óptica de cada camada
    (gap_prob), que não aparecia porque G estava baixo (Etapa 6). Corrigidos os dois: passa.
 15 a 17. Casos-limite do dossel, 24 h, no nó de cima do solo, com folga de 0,5 K. Mudam a tabela
-   de vegetação (veg_prp) depois de veg_proph. A mista é empilhada (Etapa 1: o dossel por cima
-   da rasteira, e a fração do dossel, sigfh, não entra na radiação), então:
+   de vegetação (veg_prp) depois de veg_proph. A mista é empilhada (TR-04-25, seção 3: a rasteira
+   por baixo do dossel), então:
    15. a alta com LAI 1e-3 deve tender ao solo sem vegetação;
    16. a mista com fração de alta 0 deve ser igual à rasteira;
    17. a mista com fração de alta 1 é comparada com a alta também com fração 1: numa mistura de
        áreas seriam iguais; na montagem empilhada, a diferença é a rasteira sob o dossel.
-   FALHAS ESPERADAS: 7,3, 16,7 e 8,5 K (medido na Fase 4). Com LAI ou fração 0
-   o dossel continua ligado: perde o calor sensível e o latente, que escalam com eles, mas continua
-   irradiando e esfria sem limite (Etapa 6).
+   Davam 7,3, 16,7 e 8,5 K (Fase 4): com LAI ou fração 0 o dossel continuava ligado, irradiando
+   sem trocar calor (Etapa 6). Os casos 15 e 16 passam desde a Fase 5: o que chega ao solo é ponderado pela
+   fração do dossel, e a fração some com as folhas. FALHA ESPERADA no 17, 3,9 K: ele supõe a
+   mistura por áreas, e com a rasteira sob o dossel a diferença é o efeito dela no solo. A escolha
+   entre as duas montagens é do grupo.
 
-18. Camada-limite das folhas do dossel. canopy_moist (module_canopy.py:1395) usa
-   cf = 1 + 0,3/U, sem o 0,01 do coeficiente de Deardorff (1978), Cf = 0,01·(1 + 0,3/U), que
-   module_lowveg.py:242 tem. A resistência 1/(cf·U) deve ficar em dezenas de s/m. FALHA
-   ESPERADA: fica entre 0,25 e 3 s/m, e o coeficiente de calor sensível da folhagem chega a
-   ~3000 W/m²K (Etapa 7 do pente fino).
+18. Camada-limite das folhas do dossel. A resistência 1/(cf·U) deve ficar em dezenas de s/m. O
+   canopy_moist usava cf = 1 + 0,3/U, sem o 0,01 do coeficiente de Deardorff (1978; TR-04-25,
+   eq. 10): ficava entre 0,25 e 3 s/m (Etapa 7). Passa desde a Fase 5, junto com a emissão de
+   onda longa das camadas (caso 50).
 19. Estômatos da rasteira (caso B). A resistência estomática não pode ficar abaixo de
    rsmin/LAI. O lowveg_met comparava a umidade das raízes, ponderada por rk, com a soma do ponto
    de murcha e da capacidade de campo de todos os nós, sem peso; f2 ficava 0, e com f2 = 0 a
    resistência ficava em 0 (estômatos abertos ao máximo), onde o IFS a leva ao infinito (Etapa 7).
-   Passa desde a Fase 3. O dossel ainda usa a conta antiga (canopy_moist em module_canopy.py).
-20. Folha seca do dossel com estômatos fechados. Sem orvalho possível (folha mais quente que
-   o ar), ela não pode receber calor latente. FALHA ESPERADA: canopy_moist calcula o fluxo como
-   (q_af − rpp·q_sat) (module_canopy.py:1453); com rpp = 0 sobra q_af, e a folha recebe
-   condensação do ar sem limite, até 8·10⁴ W/m² (o dossel fica a ~50 °C por dois dias depois
-   da chuva da hora 50). O próprio q_af do código (d1 = 1 − 0,65·sigfhi·(1 − rpp)) supõe o
-   fluxo rpp·(q_af − q_sat), a forma de Deardorff; com ela, passa (Etapa 7).
+   Passa desde a Fase 3; o dossel, desde a Fase 5 (caso 49).
+20. Folha seca do dossel mais quente que o ar: sem orvalho possível, ela não pode receber calor
+   latente. O canopy_moist calculava o fluxo como (q_af − rpp·q_sat); com rpp = 0 sobrava q_af, e a
+   folha recebia condensação do ar sem limite, até 8·10⁴ W/m² (Etapa 7). Passa desde a Fase 5, com
+   rpp·(q_af − q_sat) (TR-04-25, eq. 64).
 21. Folha da rasteira com estômatos fechados (caso B). O mesmo que o caso 20, no sflux da
    folha (sflux.py:487, lh·(q_af − r1·q_sat) com r1 = rpp): o latente recebido não pode passar
    do que o orvalho permite, lh·(q_af − q_sat). Passava em 94 W/m² nas primeiras 36 h (Etapa 7).
    Passa desde a Fase 3.
-22 a 36. Convergência, congelamento, rasteira e troca com vento fraco: a lista está em
+22 a 61. Convergência, congelamento, rasteira, água, troca com vento fraco e dossel: a lista está em
    tests/README.md, e o critério de cada um, na docstring da função.
 
 Uma FALHA ESPERADA documenta um erro do código atual sem deixar o CI vermelho. Se o teste
@@ -478,13 +477,15 @@ def teste_conservacao_radiacao_dossel():
 
 
 def teste_ar_no_dossel():
-    import fasst.module_canopy as mc
-    import numpy as np
-    _, _, f = mc.windprofile(3, 10.0, 500.0, 0.7, np.array([0.0, 3.0, 3.0, 3.0]))
-    a0, a20 = 0.0 * f[3] - 0.0, 20.0 * f[3] - 20.0               # canopy_met: tai = ta[°C]·fator
-    ok = bool(abs(a20 - a0) <= 0.1)
-    return ok, (f"ar na camada de baixo menos o ar acima, de dia: {a0:+.2f} K com o ar a 0 °C e {a20:+.2f} K a "
-                f"20 °C (fator {f[3]:.3f} sobre a temperatura em °C)")
+    """O ar que o dossel entrega ao solo, medido em canopy_met, não pode depender da origem da escala de temperatura."""
+    desvio = []
+    for ta in (0.0, 20.0):
+        f = forcante(0, ta)
+        f.update(TSOL=500.0, DIR=400.0, DIF=100.0, ZEN=45.0)
+        desvio.append(_dossel_na_hora({}, f, ta)[1][4] - TREF - ta)
+    a0, a20 = desvio
+    return abs(a20 - a0) <= 0.1, (f"ar na camada de baixo menos o ar acima, de dia: {a0:+.2f} K com o ar a 0 °C e {a20:+.2f} K a "
+                                  "20 °C (limite 0,1 K de diferença)")
 
 
 def teste_beer_lambert_difusa():
@@ -819,11 +820,350 @@ def teste_estomatos_rasteira():
                 f"{len(razao)} chamadas com resistência 0")
 
 
+def teste_estomatos_dossel():
+    """TR-04-25, eqs. 19 e 20: rs = (rsmin/LAI)·f1·f2·f3, com fatores >= 1; f2 é 1 com o solo saturado, infinito no ponto de
+    murcha e, entre os dois, (capacidade − murcha)/(θ − murcha)."""
+    import fasst.module_canopy as mc
+    orig, razao, f2 = mc.canopy_moist, {}, {}
+
+    def cm(state, ncsnow, lai, *a):
+        r = orig(state, ncsnow, lai, *a)
+        razao.setdefault(sat, []).extend(float(r[3][i] * lai[i] / state.veg_prp[state.vegh_type, 1]) for i in (1, 2, 3))
+        murcha, cap, umid = float(state.nsoilp[3, 16]), float(state.nsoilp[3, 17]), float(state.soil_moist[3])
+        f2.setdefault(sat, (cap - murcha) / max(umid - murcha, 1e-9))
+        return r
+
+    mc.canopy_moist = cm
+    try:
+        for sat in (0.98, 0.4, 0.0272):                               # 0,0272 da porosidade: o ponto de murcha do SP
+            _dossel("alta", horas=1, umidade=sat)
+    finally:
+        mc.canopy_moist = orig
+    umido, seco = min(razao[0.98]), min(razao[0.0272])
+    meio, certo = min(razao[0.4]) / umido, f2[0.4]
+    return umido >= 0.99 and seco >= 100.0 * umido and certo > 1.5 and abs(meio / certo - 1.0) <= 0.02, (
+        f"alta: resistência estomática / (rsmin/LAI) de no mínimo {umido:.3g} com o solo saturado (limite 1) e {seco:.3g} no ponto de "
+        f"murcha (limite 100 vezes a do saturado); a 40 % da saturação, {meio:.2f} vezes a do saturado (esperado {certo:.2f}, 2 %)")
+
+
+def _dossel_na_hora(tabela, registro_met, t_solo, camadas=None, altura=999.0, densidade=999.0):
+    """Uma chamada de canopy_met na alta: temperatura das camadas (°C), dmet1 do registro (o que chega ao solo) e o estado."""
+    import fasst.initsurface as ins
+    from fasst.fasst_step import CanopyLayer, HighVegetation
+    p = parametros("B")
+    p.low_veg = LowVegetation(0)
+    p.high_veg = HighVegetation(3, canopy_height_m=altura, density=densidade, layers=camadas or [CanopyLayer() for _ in range(3)])
+    p.initial_temperatures = [(0.0, t_solo), (2.0, t_solo)]
+    vp0, cm0, saida = ins.veg_proph, fm.canopy_met, []
+
+    def vp(state, *a):
+        vp0(state, *a)
+        for col, val in tabela.items():
+            state.veg_prp[state.vegh_type, col] = val
+
+    def cm(state, *a):
+        cm0(state, *a)
+        saida.append(([float(state.canopy_temp[i, state.iw]) - TREF for i in (1, 2, 3)],
+                      [float(v) for v in state.dmet1[state.iw]], state))
+
+    ins.veg_proph, fm.canopy_met = vp, cm
+    try:
+        FasstStep(p, registro_met).step(None)
+    finally:
+        ins.veg_proph, fm.canopy_met = vp0, cm0
+    return saida[0]
+
+
+def teste_onda_longa_dossel():
+    """Lei de Kirchhoff e conservação. Céu, ar saturado e solo a 0 °C: as folhas ficam a 0 °C e o solo recebe σT⁴, com qualquer
+    LAI. A camada quase sem folha (LAI 0,06) quase não emite: o solo recebe a onda longa do céu frio. E a folha absorve com a
+    emissividade dela: uma camada com ε = 0,8 entre corpos negros absorve 0,8 do que absorve a folha negra."""
+    import numpy as np
+    import fasst.module_canopy as mc
+    from fasst.constants import SIGMA as SB
+    from fasst.fasst_step import CanopyLayer
+    corpo_negro = SB * TREF ** 4
+    piores = []
+    for lai in (0.06, 1.0, 6.0):
+        x, d, _ = _dossel_na_hora({5: lai, 6: lai}, forcante(0, 0.0, rh=100.0, eps_ceu=SB / SIGMA), 0.0)
+        piores.append((lai, max(map(abs, x)), d[2] - corpo_negro))
+    ralo = {5: 0.06, 6: 0.06, 7: 0.0, 8: 0.0}
+    _, d, _ = _dossel_na_hora(ralo, forcante(0, 0.0, rh=100.0, eps_ceu=0.7), 0.0)
+    sobra = d[2] - 0.7 * SIGMA * TREF ** 4
+    contraste = 0.3 * corpo_negro                             # se a camada fosse opaca, o solo receberia isto a mais
+    lai1 = np.array([0.0, 2.0])
+    _, L = mc.scalc_2a(1, mc.MAX_THETAR, mc.N_THETAR, mc.N_THETAK, np.array([0, 6]), lai1, np.zeros(2), np.ones(2))
+    absorve = [float(mc.onda_longa(L[:4, :4], np.array([0.0, e]))[2, 1]) for e in (0.8, 1.0)]
+    razao = absorve[0] / absorve[1]
+    ol0, usada = mc.onda_longa, []                            # e é a emissividade informada que o modelo usa
+    mc.onda_longa = lambda L, e: (usada.extend(float(v) for v in e[1:4]), ol0(L, e))[1]
+    try:
+        _dossel_na_hora({}, forcante(0, 0.0), 0.0, camadas=[CanopyLayer(emissivity=0.8) for _ in range(3)])
+    finally:
+        mc.onda_longa = ol0
+    ok = (all(dt <= 0.05 and abs(q) <= 1.0 for _, dt, q in piores) and 0.0 <= sobra <= 0.1 * contraste and abs(razao - 0.8) <= 1e-6
+          and all(abs(e - 0.8) <= 1e-9 for e in usada[:3]) and len(usada) >= 3)
+    return ok, ("tudo a 0 °C: " + "; ".join(f"LAI {lai:g}: folha a até {dt:.2f} K e solo com {q:+.1f} W/m²" for lai, dt, q in piores)
+                + f" (limites 0,05 K e 1 W/m²); LAI 0,06 sob céu frio: o solo recebe {sobra:+.1f} W/m² além do céu "
+                f"(limite {0.1 * contraste:.0f}, 10 % do que daria um dossel opaco); absorção com ε = 0,8 / folha negra {razao:.6f} (exato: 0,8); emissividade usada pelo modelo {usada[0]:g} (informada: 0,8)")
+
+
+def teste_fracao_do_dossel():
+    """TR-04-25, eq. 2: sigma_c = max − (1 − F)·(max − min), F = 1 − 0,0016·(298 − Tg)², e o máximo acima de 298 K. Tipo 3: 80 e 70 %."""
+    erros = []
+    for tg in (2.0, 15.0, 24.85, 45.0):
+        _, _, st = _dossel_na_hora({}, forcante(0, tg), tg)
+        F = 1.0 if tg + TREF > 298.0 else 1.0 - 1.6e-3 * (298.0 - TREF - tg) ** 2
+        erros.append((tg, float(st.sigfh), 0.80 - (1.0 - F) * 0.10))
+    return all(abs(a - b) <= 0.002 for _, a, b in erros), "fração do dossel (eq. 2 do TR-04-25): " + "; ".join(
+        f"solo a {tg:g} °C {a:.3f}, esperado {b:.3f}" for tg, a, b in erros) + " (limite 0,002)"
+
+
+def teste_densidade_do_dossel():
+    """HighVegetation sem `density`: a fração ficava 0 e o dossel era desligado sem aviso."""
+    from fasst.fasst_step import HighVegetation
+    p = parametros("B")
+    p.high_veg = HighVegetation(3)
+    try:
+        FasstStep(p, forcante(0, 10.0))
+    except ValueError as e:
+        return "density" in str(e), f"HighVegetation(3) sem density: ValueError ({e})"
+    return False, "HighVegetation(3) sem density: aceito em silêncio, com o dossel desligado"
+
+
+def teste_camada_sem_espessura():
+    """Camada do dossel com espessura 0: fica na temperatura do ar (o Fortran subtraía 273,15 de um valor já em °C)."""
+    from fasst.fasst_step import CanopyLayer
+    camadas = [CanopyLayer(thickness=6.0), CanopyLayer(thickness=0.0), CanopyLayer(thickness=6.0)]
+    x, _, _ = _dossel_na_hora({}, forcante(0, 10.0), 10.0, camadas, altura=12.0)
+    return abs(x[1] - 10.0) <= 0.1, f"camada do meio sem espessura, ar a 10 °C: {x[1]:.1f} °C (limite 0,1 K)"
+
+
+def teste_dossel_sem_media():
+    """A temperatura do dossel que sai (e volta como estado) é a que fecha o balanço das camadas, e não a média móvel dos últimos
+    registros. Ar alternando entre 5 e 15 °C de hora em hora."""
+    import fasst.module_canopy as mc
+    from fasst.fasst_step import HighVegetation
+    p = parametros("B")
+    p.low_veg = LowVegetation(0)
+    p.high_veg = HighVegetation(3, canopy_height_m=999.0, density=999.0)
+    p.initial_temperatures = [(0.0, 10.0), (2.0, 10.0)]
+    f0, x0 = mc.feval, {}
+
+    def feval(n, Eij, x, *a):
+        x0["x"] = [float(v) for v in x[1:4]]
+        return f0(n, Eij, x, *a)
+
+    mc.feval, pior = feval, 0.0
+    try:
+        m = FasstStep(p, forcante(0, 5.0))
+        for k in range(5):
+            m.step(None if k == 0 else forcante(k, 15.0 if k % 2 else 5.0))
+            pior = max([pior] + [abs(float(m.state.canopy_temp[i, m.state.iw]) - TREF - x0["x"][i - 1]) for i in (1, 2, 3)])
+    finally:
+        mc.feval = f0
+    return pior <= 0.05, f"ar entre 5 e 15 °C, 5 h: dossel que sai a até {pior:.2f} K da solução do balanço (limite 0,05)"
+
+
+def teste_feixe_direto_dossel():
+    """Beer-Lambert do feixe direto (CLM 4.0, NCAR/TN-478, eq. 3.1 e seção 4.1): exp(−K·LAI), K = G/cos(zênite), G = 0,5 nas folhas
+    esféricas. Folhas quase negras, LAI 2, céu sem difusa; e direta + difusa sob o dossel = total."""
+    from fasst.fasst_step import CanopyLayer
+    lai, saida = 2.0, []
+    for zen in (0.0, 45.0, 75.0):
+        f = forcante(0, 15.0)
+        f.update(TSOL=500.0, DIR=500.0, DIF=0.0, ZEN=zen)
+        negras = [CanopyLayer(clump=1.0, reflectance=1e-6, transmittance=1e-6) for _ in range(3)]
+        _, d, st = _dossel_na_hora({5: lai, 6: lai}, f, 15.0, negras)
+        sig = float(st.sigfh)
+        saida.append((zen, (d[1] / 500.0 - (1.0 - sig)) / sig, math.exp(-0.5 * lai / math.cos(math.radians(zen))), d[9] + d[10] - d[1]))
+    return all(abs(t - r) <= 0.02 * r + 1e-3 and abs(s) <= 0.01 for _, t, r, s in saida), (
+        "transmissão do feixe direto: " + "; ".join(f"zênite {z:g}°: {t:.3f}, Beer-Lambert {r:.3f}" for z, t, r, _ in saida)
+        + " (limite 2 %)")
+
+
+def teste_inclinacao_das_folhas():
+    """TR-04-25, eqs. 53 a 55: com o sol a pino, G = ∫ f(θ)·cosθ dθ, que é (2/π)·(4/3, 2/3, 16/15, 14/15, 1) nas distribuições 1 a 5 e
+    1/2 na esférica."""
+    import numpy as np
+    import fasst.module_canopy as mc
+    _, _, _, thk, fk = mc.kernal(mc.MAX_THETAR, 30, mc.N_THETAR, mc.N_THETAK)
+    exato = [2.0 / math.pi * v for v in (4 / 3, 2 / 3, 16 / 15, 14 / 15, 1.0)] + [0.5]
+    g = [float(mc.mean_proj(1, 30, mc.MAX_THETAR, mc.N_THETAR, mc.N_THETAK, fk,
+                            mc.leaf_slope(1, 30, mc.N_THETAK, np.array([0, t]), thk))[1, 1]) for t in range(1, 7)]
+    return all(abs(a - b) <= 0.02 for a, b in zip(g, exato)), "G a pino, distribuições 1 a 6: " + ", ".join(
+        f"{a:.3f} ({b:.3f})" for a, b in zip(g, exato)) + " (exato entre parênteses; limite 0,02)"
+
+
+def teste_emissao_do_mesmo_registro():
+    """A onda longa que o dossel recebe de baixo é a do solo no mesmo registro: a do passo anterior errava pela variação do solo em 1 h.
+    Sol e ar que mudam de hora em hora."""
+    import fasst.module_canopy as mc
+    from fasst.fasst_step import HighVegetation
+    p = parametros("B")
+    p.low_veg = LowVegetation(0)
+    p.high_veg = HighVegetation(3, canopy_height_m=999.0, density=999.0)
+    p.initial_temperatures = [(0.0, 10.0), (2.0, 10.0)]
+    f0, visto = mc.feval, {}
+
+    def feval(n, Eij, x, bta, btg, *a):
+        visto["btg"] = btg * mc.SIGMA
+        return f0(n, Eij, x, bta, btg, *a)
+
+    mc.feval, pior = feval, 0.0
+    try:
+        m = FasstStep(p, forcante(0, 5.0))
+        for k in range(5):
+            f = forcante(k, 15.0 if k % 2 else 5.0)
+            if k % 2:
+                f.update(TSOL=700.0, DIR=500.0, DIF=200.0, ZEN=40.0)
+            m.step(None if k == 0 else f)
+            st = m.state
+            certo = (1.0 - st.emis) * f["IR"] + st.emis * mc.SIGMA * float(st.toptemp) ** 4
+            pior = max(pior, abs(visto["btg"] - certo))
+    finally:
+        mc.feval = f0
+    return pior <= 1.5, f"emissão do solo vista pelo dossel contra a do solo no fim do registro: até {pior:.1f} W/m² (limite 1,5)"
+
+
+def teste_dossel_sem_folhas():
+    """Com LAI abaixo de 0,05 o dossel some, também com a fração informada (CLM 4.0, seção 2.3); acima, a fração é a da
+    tabela (eq. 2 do TR-04-25), sem outro teto."""
+    fr = [float(_dossel_na_hora({5: lai, 6: lai}, forcante(0, 24.85), 24.85, densidade=d)[2].sigfh)
+          for lai, d in ((1e-3, 999.0), (1e-3, 0.7), (0.5, 999.0), (0.5, 0.7))]
+    return max(abs(a - b) for a, b in zip(fr, (0.0, 0.0, 0.8, 0.7))) <= 0.002, (
+        "fração do dossel, da tabela e informada (0,7): LAI 0,001: %.3f e %.3f (esperado 0 e 0); LAI 0,5: %.3f e %.3f (esperado 0,8 e 0,7)" % tuple(fr))
+
+
+def teste_troca_do_dossel_na_calmaria():
+    """TR-04-25, eqs. 60 e 61: aos 1,1·LAI·ρ·cp·Cf·W somam-se 2 W/m²K sem vento, e o vento acima do dossel é de no mínimo 2 m/s (W', seção
+    1.2.2). Coeficiente que feval recebe: com LAI 0,06, a 2 m/s, e com o LAI da tabela, a 0,2 e a 2 m/s."""
+    import fasst.module_canopy as mc
+    f0, visto = mc.feval, []
+
+    def feval(*a):
+        visto.append([float(v) for v in a[8][1:4]])
+        return f0(*a)
+
+    mc.feval, h = feval, []
+    try:
+        for tab, ws in (({5: 0.06, 6: 0.06}, 2.0), ({}, 0.2), ({}, 2.0)):
+            visto.clear()
+            _dossel_na_hora(tab, forcante(0, 15.0, ws=ws), 15.0)
+            h.append(visto[0])
+    finally:
+        mc.feval = f0
+    ralo, calmo, vento = h
+    dif = max(abs(a - b) / b for a, b in zip(calmo, vento))
+    return all(2.0 <= v <= 3.0 for v in ralo) and dif <= 0.01, (
+        "troca da folha do dossel: LAI 0,06 " + ", ".join(f"{v:.2f}" for v in ralo) + " W/m²K (esperado 2 a 3); a 0,2 m/s contra 2 m/s, "
+        f"{100 * dif:.0f} % de diferença (limite 1 %)")
+
+
+def _agua_do_dossel(densidade, dt, horas, ta, tipo, altura=999.0, neve_m=0.0, mm_h=2.0, junto=0.0, some=False, depois=None):
+    """Precipitação de `mm_h` (mais `junto` de neve) sobre a alta: (precipitação, o que chega ao solo, variação da lâmina, evaporação da lâmina), em mm.
+    tipo: 2 chuva, 3 neve; na segunda metade, sem precipitação e a +2 °C (ou como em `depois`), e sem folhas se `some`."""
+    from fasst.fasst_step import HighVegetation
+    p = parametros("B")
+    p.low_veg = LowVegetation(0)
+    p.high_veg = HighVegetation(3, canopy_height_m=altura, density=densidade)
+    p.timstep, p.snow_m = dt, neve_m
+    p.initial_temperatures = [(0.0, ta), (2.0, ta)]
+    cm0, reg = fm.canopy_met, {}
+
+    def cm(state, *a):
+        d, antes = state.dmet1[state.iw], sum(float(v) for v in state.storcl[1:4]) + sum(float(v) for v in state.storcs[1:4])
+        entra = float(d[6]) + float(d[7])
+        if some and state.iw - state.istart >= n // 2:
+            state.veg_prp[state.vegh_type, 5:7] = 1e-3
+        cm0(state, *a)
+        depois = sum(float(v) for v in state.storcl[1:4]) + sum(float(v) for v in state.storcs[1:4])
+        evapora = (-float(state.cevap[state.iw]) / 1000.0 - float(state.etrh)) * dt * 3600.0
+        reg[state.iw] = [1e3 * v for v in (entra, float(d[6]) + float(d[7]), depois - antes, evapora)]
+
+    n = round(horas / dt)
+
+    def tempo(k):
+        chove = k < n // 2
+        f = forcante(0, ta, rh=95.0) if chove else forcante(0, **{"ta": 2.0, "rh": 95.0, **(depois or {})})
+        f.update({"PREC": mm_h * dt, "PT": float(tipo)} if chove else {})
+        f.update({"PREC2": junto * dt, "PT2": 3.0} if chove and junto else {})
+        return f
+
+    fm.canopy_met = cm
+    try:
+        m = FasstStep(p, tempo(0))
+        for k in range(n):
+            m.step(None if k == 0 else tempo(k))
+    finally:
+        fm.canopy_met = cm0
+    return [sum(v) for v in zip(*reg.values())]
+
+
+def teste_ponderacao_do_dossel():
+    """O solo recebe (1 − σ)·livre + σ·sob o dossel (TR-04-25, eqs. 1 e 11): com o dobro da fração, 0,8 contra 0,4, o que o dossel muda
+    em cada forçante dobra. O vento sob o dossel e a temperatura das folhas dependem um pouco da fração, daí os 5 %."""
+    f = forcante(0, 10.0, ws=3.0, rh=50.0, eps_ceu=0.7)
+    f.update(TSOL=800.0, DIR=600.0, DIF=200.0, ZEN=30.0)
+    livre = {1: 800.0, 9: 600.0, 2: 0.7 * SIGMA * (10.0 + TREF) ** 4, 3: 3.0, 5: 50.0}                 # a própria forçante
+    meio, dobro = (_dossel_na_hora({5: 6.0, 6: 6.0}, f, 10.0, densidade=s)[1] for s in (0.4, 0.8))
+    nomes = {1: "sol", 9: "sol direto", 2: "onda longa", 3: "vento", 5: "umidade do ar"}
+    razao = {n: (dobro[c] - livre[c]) / (meio[c] - livre[c]) if meio[c] != livre[c] else 0.0 for c, n in nomes.items()}
+    return all(abs(r - 2.0) <= 0.1 for r in razao.values()), (
+        "efeito do dossel no solo, fração 0,8 / fração 0,4: " + ", ".join(f"{n} {r:.2f}" for n, r in razao.items()) + " (esperado 2, 5 %)")
+
+
+def teste_agua_do_dossel():
+    """TR-04-25, p. 29: a chuva da camada de baixo é a de cima menos a interceptada mais a que goteja. O que cai no dossel chega ao
+    solo, fica na folha ou evapora dela; e com fração 0,1 pelo menos 90 % passa por fora. A folha não guarda mais que a capacidade (eq. 27), o
+    orvalho na folha cheia goteja, e a água das folhas que caem vai ao solo."""
+    casos = (("chuva", (999.0, 1.0, 8, 15.0, 2)), ("fração 0,1", (0.1, 1.0, 8, 15.0, 2)), ("registro de 15 min", (0.1, 0.25, 2, 15.0, 2)),
+             ("neve e degelo", (999.0, 1.0, 6, -3.0, 3)), ("dossel enterrado", (999.0, 1.0, 2, -3.0, 3, 0.5, 0.6)),
+             ("chuva forte e orvalho", (999.0, 1.0, 6, 15.0, 2, 999.0, 0.0, 30.0, 0.0, False, dict(ta=15.0, rh=100.0, eps_ceu=0.6))),
+             ("chuva com neve", (999.0, 1.0, 4, 1.0, 2, 999.0, 0.0, 2.0, 2.0)),
+             ("folhas que caem molhadas", (999.0, 1.0, 4, 15.0, 2, 999.0, 0.0, 2.0, 0.0, True)))
+    saida = [(nome, *_agua_do_dossel(*c)) for nome, c in casos]
+    cheia = 0.25 * (6.0 + 3 * 2.0)                         # mm: dmax·(LAI + SAI) das três camadas (eq. 27, tipo 3), a folha cheia
+    ok = (all(abs(p - s - g - e) <= 0.02 for _, p, s, g, e in saida) and all(saida[i][2] >= 0.9 * saida[i][1] for i in (1, 2))
+          and 0.9 * cheia <= saida[5][3] <= cheia and saida[7][3] == 0.0 and saida[5][4] < -0.1)
+    return ok, "; ".join(f"{nome}: {p:.2f} mm = solo {s:.2f} + folha {g:.2f} + evaporação {e:.2f}, falta {p - s - g - e:+.2f}"
+                         for nome, p, s, g, e in saida) + f" (limite 0,02 mm; folha cheia {cheia:.1f} mm)"
+
+
+def teste_newton_do_dossel():
+    """Dia quente, calmo e úmido (35 °C, 900 W/m²), com as folhas partindo de 40 K abaixo do ar: o Newton anda devagar no fim, e a
+    solução não pode ser trocada pela temperatura do ar por falta de iterações."""
+    import fasst.module_canopy as mc
+    f = forcante(0, 35.0, ws=0.1, rh=100.0, eps_ceu=0.7)
+    f.update(TSOL=900.0, DIR=720.0, DIF=180.0, ZEN=30.0)
+    saida, cm0, moist0, longe = [], fm.canopy_met, mc.canopy_moist, []
+
+    def cm(state, canopy, *a):
+        longe.append(True)
+        cm0(state, canopy, *a)
+        saida.append(len(canopy.nao_convergidos))
+
+    def moist(state, n, lai, x, ful, rh, tai):
+        if longe:
+            x[1:4] = tai[1:4] - 40.0
+            longe.clear()
+        return moist0(state, n, lai, x, ful, rh, tai)
+
+    fm.canopy_met, mc.canopy_moist = cm, moist
+    try:
+        x, _, _ = _dossel_na_hora({5: 6.0, 6: 6.0}, f, 35.0)
+    finally:
+        fm.canopy_met, mc.canopy_moist = cm0, moist0
+    return bool(saida) and not any(saida), (f"alta a 35 °C, 900 W/m² e 0,1 m/s: {max(saida)} passo sem convergir (esperado 0), camadas a "
+                          + ", ".join(f"{v:.1f}" for v in x) + " °C")
+
+
 def teste_folha_fechada_dossel():
+    # Folha mais quente que o ar (que não passa da saturação) não recebe orvalho, com os estômatos abertos ou fechados.
     le = [float(r[5][i]) * 2.45e6 for x, tai, r in _alta_sondada(56) for i in (1, 2, 3)
-          if r[4][i] > 0 and r[4][i] / (r[4][i] + r[3][i]) < 1e-3 and r[11][i] <= 0.0 and x[i] > tai[i]]
-    ok = max(le, default=0.0) <= 5.0
-    return ok, (f"alta, 56 h: folha seca, estômatos fechados e mais quente que o ar ({len(le)} casos): "
+          if r[4][i] > 0 and r[11][i] <= 0.0 and x[i] > tai[i]]
+    ok = len(le) >= 20 and max(le) <= 5.0
+    return ok, (f"alta, 56 h: folha seca e mais quente que o ar ({len(le)} casos, mínimo 20): "
                 f"latente recebido até {max(le, default=0.0):.3g} W/m² (sem orvalho possível; limite 5)")
 
 
@@ -1341,7 +1681,8 @@ def teste_raizes_da_alta():
     def cm(state, *a):
         seca = max(float(v) for v in state.storcl) <= 0.0
         r = orig(state, *a)
-        dossel = -sum(float(v) for v in r[5][1:4])                    # evaporação das três camadas (m/s de água)
+        # evaporação das três camadas: kg/m²s por área de dossel -> m/s de água por área de solo, como etrh e trmhm
+        dossel = -sum(float(v) for v in r[5][1:4]) / 1000.0 * float(state.sigfh)
         if seca and dossel > 1e-9:
             razoes.append(float(getattr(state, "etrh", 0.0)) / min(dossel, float(state.trmhm)))
         return r
@@ -1351,10 +1692,10 @@ def teste_raizes_da_alta():
         _dossel("alta", horas=17)
     finally:
         mc.canopy_moist = orig
-    pior = min(razoes, default=0.0)
-    return len(razoes) >= 10 and pior >= 0.95, (
-        f"alta, 17 h: em {len(razoes)} chamadas com a folha seca e transpirando, as raízes cedem no mínimo {pior:.2f} do que ela pede, "
-        "até o teto (limite 0,95)")
+    pior, maior = min(razoes, default=0.0), max(razoes, default=0.0)
+    return len(razoes) >= 10 and pior >= 0.95 and maior <= 1.05, (
+        f"alta, 17 h: em {len(razoes)} chamadas com a folha seca e transpirando, as raízes cedem de {pior:.2f} a {maior:.2f} do que ela pede, "
+        "até o teto (limite 0,95 a 1,05)")
 
 
 def teste_teto_das_raizes():
@@ -1434,14 +1775,14 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("10 interceptação", teste_interceptacao, True),
           ("11 G das folhas esféricas", teste_g_esferica, True),
           ("12 conservação da radiação no dossel", teste_conservacao_radiacao_dossel, True),
-          ("13 ar no dossel", teste_ar_no_dossel, False),
+          ("13 ar no dossel", teste_ar_no_dossel, True),
           ("14 Beer-Lambert da difusa", teste_beer_lambert_difusa, True),
-          ("15 limite LAI → 0", teste_limite_lai0, False),
-          ("16 limite fração de alta 0", teste_limite_fracao0, False),
+          ("15 limite LAI → 0", teste_limite_lai0, True),
+          ("16 limite fração de alta 0", teste_limite_fracao0, True),
           ("17 limite fração de alta 1", teste_limite_fracao1, False),
-          ("18 camada-limite da folha do dossel", teste_camada_limite_folha, False),
+          ("18 camada-limite da folha do dossel", teste_camada_limite_folha, True),
           ("19 estômatos da rasteira", teste_estomatos_rasteira, True),
-          ("20 folha fechada do dossel", teste_folha_fechada_dossel, False),
+          ("20 folha fechada do dossel", teste_folha_fechada_dossel, True),
           ("21 folha fechada da rasteira", teste_folha_fechada_rasteira, True),
           ("22 convergência da rasteira sem gelo", teste_convergencia_rasteira, True),
           ("23 entalpia no congelamento", teste_entalpia_congelamento, True),
@@ -1469,7 +1810,21 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("45 energia da sublimação", teste_energia_da_sublimacao, True),
           ("46 degelo no solo cheio", teste_degelo_no_solo_cheio, True),
           ("47 chuva abaixo da condutividade saturada", teste_chuva_abaixo_de_ks, True),
-          ("48 camadas em série", teste_camadas_em_serie, True)]
+          ("48 camadas em série", teste_camadas_em_serie, True),
+          ("49 estômatos do dossel", teste_estomatos_dossel, True),
+          ("50 onda longa do dossel", teste_onda_longa_dossel, True),
+          ("51 fração do dossel", teste_fracao_do_dossel, True),
+          ("52 dossel sem densidade", teste_densidade_do_dossel, True),
+          ("53 Newton do dossel", teste_newton_do_dossel, True),
+          ("54 camada sem espessura", teste_camada_sem_espessura, True),
+          ("55 dossel sem média móvel", teste_dossel_sem_media, True),
+          ("56 feixe direto no dossel", teste_feixe_direto_dossel, True),
+          ("57 inclinação das folhas", teste_inclinacao_das_folhas, True),
+          ("58 emissão do mesmo registro", teste_emissao_do_mesmo_registro, True),
+          ("59 dossel sem folhas", teste_dossel_sem_folhas, True),
+          ("60 calmaria no dossel", teste_troca_do_dossel_na_calmaria, True),
+          ("61 água do dossel", teste_agua_do_dossel, True),
+          ("62 ponderação pela fração", teste_ponderacao_do_dossel, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

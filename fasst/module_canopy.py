@@ -61,8 +61,7 @@ arquivos que o driver abre em `state.unit31/32/33`.
 As 7 variáveis `save::` de `canopy_met` (x, epsc, rho, clump, tau, alp,
 psi), que precisam persistir entre chamadas sucessivas, formam o
 dataclass :class:`CanopySavedState`, passado explicitamente e mutado
-in-place. `NC`, `NC2` e `NPSI` (tamanhos de alocação dos arrays de camada
-e da matriz de fator de forma) são derivados do maior índice de fato
+in-place. `NC` e `NPSI` (tamanhos de alocação dos arrays de camada) são derivados do maior índice de fato
 usado em cada família de array, com `NCLAYERS=3` fixo.
 
 Indexação 1-based com folga no índice 0: todo array cujo índice Fortran é
@@ -74,8 +73,9 @@ Fortran (`avect(0:4, nclayers)`) e em `fasst/state.py`
 (`avect: ... np.zeros((5, NCLAYERS))`, sem a folga que as outras arrays
 1-based recebem).
 
-Todas as 22 funções mantêm o nome Fortran original e correspondência 1:1
-com a sub-rotina fonte.
+As funções traduzidas mantêm o nome Fortran original e correspondência 1:1
+com a sub-rotina fonte; `fmatrix_ol`, `onda_longa`, `feixe_direto` e
+`precipitacao` não existem no Fortran.
 
 Três bugs do Fortran original, preservados de propósito
 ----------------------------------------------------------
@@ -95,11 +95,9 @@ numérico do modelo:
   descartada e zerada logo em seguida, por uma troca aparente de nome de
   variável (``veg_prp`` em vez de ``newveg_prp``) no Fortran de 1995.
 
-Outros pontos de atenção (não são bugs): variáveis locais de
-canopy_moist (rpf, rptr, ff) que não são reiniciadas a cada iteração do
-laço interno; o caso de biome_source não reconhecido em veg_proph; o
+Outros pontos de atenção (não são bugs): o caso de biome_source não reconhecido em veg_proph; o
 idioma de arredondamento com expoente variável (k=20/15/10/5 conforme o
-ponto do código); o dimensionamento dinâmico de Sij/Wir/Fijr em scalc_2a
+ponto do código); o dimensionamento dinâmico de Sij/Lij/Fijr em scalc_2a
 a partir do parâmetro num_layers recebido (não de uma constante fixa); e
 a coincidência de nome entre o parâmetro ``sigfh`` de qfunc e o estado
 global ``state.sigfh`` (são variáveis diferentes).
@@ -122,22 +120,21 @@ from .module_lowveg import _list_items
 __all__ = [
     "CanopySavedState", "canopy_met", "canopy_prop", "canopy_moist",
     "roughness", "windprofile", "scalc_2a", "kernal", "leaf_slope",
-    "mean_proj", "gap_prob", "fmatrix", "smatrix", "radiosity", "feval",
+    "mean_proj", "gap_prob", "fmatrix", "fmatrix_ol", "smatrix", "onda_longa", "feixe_direto", "radiosity", "feval",
     "bfunc", "qfunc", "output", "solve", "matinv", "ludcmp", "lubksb",
     "veg_proph",
 ]
 
-# Tamanhos de alocação (ver docstring do módulo, "NC, NC2, NPSI") -- maior
+# Tamanhos de alocação (ver docstring do módulo, "NC, NPSI") -- maior
 # índice de fato usado em cada família de array, com folga de índice 0.
 NC = NCLAYERS + 3     # epsc, alp, rho, tau, clump, x, sabs, a, lai, ful, ... (até nclayers+1/+2)
-NC2 = NCLAYERS + 3    # Sij, Wir (pré-alocação; scalc_2a devolve o tamanho exato)
 NPSI = NCLAYERS + 3   # psi (usa até nclayers+1)
 
 _log = logging.getLogger("fasst")
 MAX_THETAR = 30   # parameter local de canopy_met
 N_THETAR = 9
 N_THETAK = 9
-MAX_ITER = 10
+MAX_ITER = 50     # 10 no Fortran; partindo de 40 K da solução são até 12, e no limite a solução é trocada pela temperatura do ar
 TOL = 1e-2
 
 
@@ -509,18 +506,19 @@ def roughness(lamda, beta, h, htemp):
 
 
 # ---------------------------------------------------------------------------
-# 5/22  windprofile -- perfis normalizados de vento, UR e temperatura do ar dentro do dossel
+# 5/22  windprofile -- perfis normalizados de vento e UR dentro do dossel
 # ---------------------------------------------------------------------------
-def windprofile(num_layers, zh, glb, sigfh, dz):
+def windprofile(num_layers, zh, sigfh, dz):
     """
-    Perfis normalizados de vento, umidade relativa e temperatura do ar num
-    dossel de n camadas.
-    Tradução literal de windprofile (module_canopy.F90, linhas 1329-1445).
+    Perfis normalizados de vento e umidade relativa num dossel de n camadas.
+    Traduzido de windprofile (module_canopy.F90, linhas 1329-1445). O Fortran
+    também dava um fator para a temperatura do ar, aplicado em °C: o desvio
+    dependia da origem da escala, e a eq. 63 do TR-04-25, em kelvin, daria até
+    14 K. O ar de cada camada parte do ar acima do dossel (ver canopy_met).
     Referência: Yamazaki et al. (1992), J. Applied Meteorology, 31, p.86-103.
     """
     wind_prof = np.zeros(num_layers + 1)
     rh_prof = np.zeros(num_layers + 1)
-    tai = np.zeros(num_layers + 1)
 
     cstar = 1.0                                            # densidade do dossel (adimensional)
     xc = math.log10(cstar)
@@ -555,20 +553,10 @@ def windprofile(num_layers, zh, glb, sigfh, dz):
         if rh_prof[i] <= EPS:
             rh_prof[i] = 0.0
 
-        if glb <= EPS:
-            if abs(-0.05 * (zpercent - 1.0)) * (1.0 - sigfh * 0.1) < 50.0:
-                tai[i] = math.exp(-0.05 * (zpercent - 1.0)) * (1.0 - sigfh * 0.1)
-        else:
-            if abs(0.05 * (zpercent - 1.0)) * (1.0 - sigfh * 0.1) < 50.0:
-                tai[i] = math.exp(0.05 * (zpercent - 1.0)) * (1.0 - sigfh * 0.1)
-        if tai[i] <= EPS:
-            tai[i] = 0.0
-
         wind_prof[i] = _anint(wind_prof[i], 20)
         rh_prof[i] = _anint(rh_prof[i], 20)
-        tai[i] = _anint(tai[i], 20)
 
-    return wind_prof, rh_prof, tai
+    return wind_prof, rh_prof
 
 
 # ---------------------------------------------------------------------------
@@ -643,12 +631,14 @@ def leaf_slope(num_layers, max_thetak, nthetak, foliage_type, thetak):
 
     for i in range(1, num_layers + 1):
         ft = foliage_type[i]
-        if ft == 1 or ft == 2:
+        if ft == 1 or ft == 2:                                          # TR-04-25, eq. 54 (o Fortran usava 1 e 3 nos pares)
+            s = 1.0 if ft == 1 else -1.0
             for j in range(1, nthetak + 2):
-                f[i, j] = f1 * (1.0 + math.cos(2.0 * thetak[j]))            # planófila, erectófila
+                f[i, j] = f1 * (1.0 + s * math.cos(2.0 * thetak[j]))        # planófila (+), erectófila (−)
         elif ft == 3 or ft == 4:
+            s = -1.0 if ft == 3 else 1.0
             for j in range(1, nthetak + 2):
-                f[i, j] = f1 * (1.0 - math.cos(4.0 * thetak[j]))            # plagiófila, extremófila
+                f[i, j] = f1 * (1.0 + s * math.cos(4.0 * thetak[j]))        # plagiófila (−), extremófila (+)
         elif ft == 5:
             for j in range(1, nthetak + 2):
                 f[i, j] = f1                                            # uniforme
@@ -816,6 +806,53 @@ def fmatrix(num_layers, max_thetar, nthetar, po):
 
 
 # ---------------------------------------------------------------------------
+# fmatrix_ol -- fração trocada entre cada par de céu, camadas e solo, para a onda longa (não está no Fortran)
+# ---------------------------------------------------------------------------
+def fmatrix_ol(num_layers, nthetar, po):
+    """
+    Fração da radiação trocada entre os corpos i e j (1 = céu, 2..n+1 = camadas, n+2 = solo) por área de solo, em
+    cada direção: (1 − Pi)·(1 − Pj)·∏P das camadas entre eles, com P = 0 no céu e no solo.
+
+    TR-04-25, eqs. 49 e 50: a camada emite para o céu e para o solo na proporção (1 − P) que intercepta. Sij serve
+    para a radiação espalhada (a fonte é o que a camada interceptou), e usada na emissão fazia a camada irradiar
+    2·σT⁴ com qualquer LAI. Simétrica: com tudo na mesma temperatura a troca é nula (lei de Kirchhoff).
+    """
+    F = np.zeros((num_layers + 3, num_layers + 3, len(po[1])))
+    for r in range(1, nthetar + 2):
+        p = [0.0, 0.0] + [float(po[k, r]) for k in range(1, num_layers + 1)] + [0.0]
+        for i in range(1, num_layers + 3):
+            for j in range(i + 1, num_layers + 3):
+                F[i, j, r] = F[j, i, r] = (1.0 - p[i]) * (1.0 - p[j]) * math.prod(p[i + 1:j])
+    return F
+
+
+def onda_longa(Lij, epsc):
+    """
+    Matriz Eij de onda longa líquida: E[i, j]·σ·Tj⁴ é o que a camada i ganha (já sem o que ela emite), ou o que o solo
+    recebe, por causa do corpo j. Lij vem de fmatrix_ol integrada; o céu e o solo entram como corpos negros com a
+    radiosidade que têm (bta e btg).
+
+    A folha absorve com a emissividade dela (TR-04-25, p. 23; CLM 4.0, NCAR/TN-478, seção 4.2) e reflete o resto, que
+    segue trocando entre as camadas, como a série de reflexões da rasteira (TR-04-25, eqs. 4 a 6). O Fortran usava na
+    absorção `alp` (0,04 a 0,26), que o TR-04-25 chama de onda curta na p. 30 e de onda longa, relativa ao topo do
+    dossel, na p. 22; a p. 23 iguala a absortividade à emissividade, e é o que está aqui.
+    """
+    n = len(Lij) - 1                                     # índice do solo
+    L = Lij[1:, 1:]
+    eps = np.array([1.0] + [float(e) for e in epsc[1:n - 1]] + [1.0])
+    saida = L.sum(axis=1)                                # o que cada camada trocaria se fosse negra (as duas faces)
+    folhas = slice(1, n - 1)
+    A, B = np.eye(n), np.eye(n)
+    A[folhas] = (np.diag(np.where(saida > 0.0, saida, 1.0)) - (1.0 - eps)[:, None] * L)[folhas]
+    B[folhas] = np.diag(eps * saida)[folhas]
+    J = np.linalg.solve(A, B)                            # radiosidade de cada corpo por unidade de σT⁴
+    E = np.zeros_like(Lij)
+    E[1:, 1:] = L @ J
+    E[2:n, 1:] -= saida[folhas][:, None] * J[folhas]
+    return E
+
+
+# ---------------------------------------------------------------------------
 # 12/22  smatrix -- integra Fijr sobre os angulos de visao -> Sij
 # ---------------------------------------------------------------------------
 def smatrix(num_layers, max_thetar, nthetar, sinr, cosr, Fijr):
@@ -828,7 +865,8 @@ def smatrix(num_layers, max_thetar, nthetar, sinr, cosr, Fijr):
     Sij = np.zeros((num_layers + 3, num_layers + 3))
     integrand = np.zeros((num_layers + 3, num_layers + 3, max_thetar + 1))
 
-    h = 1.0 / nthetar
+    # a integral de 2·sen·cos no hemisfério vale 1; o trapézio com 9 intervalos dava 0,99 e perdia 1 % da radiação
+    peso = 0.5 * (sinr[1] * cosr[1] + sinr[nthetar + 1] * cosr[nthetar + 1]) + sum(sinr[r] * cosr[r] for r in range(2, nthetar + 1))
     for i in range(1, num_layers + 3):
         for j in range(1, num_layers + 3):
             for r in range(1, nthetar + 2):
@@ -839,7 +877,7 @@ def smatrix(num_layers, max_thetar, nthetar, sinr, cosr, Fijr):
             sumf = 0.0
             for r in range(2, nthetar + 1):
                 sumf = sumf + integrand[i, j, r]                          # integração sem os pontos extremos
-            Sij[i, j] = PI * h * (0.5 * (integrand[i, j, 1] + integrand[i, j, nthetar + 1]) + sumf)
+            Sij[i, j] = (0.5 * (integrand[i, j, 1] + integrand[i, j, nthetar + 1]) + sumf) / peso
             Sij[i, j] = _anint(Sij[i, j], 20)
 
     # fmatrix grava Fijr[fonte, destino] (a linha do céu soma 1, a de cada camada 2: as duas faces),
@@ -849,26 +887,25 @@ def smatrix(num_layers, max_thetar, nthetar, sinr, cosr, Fijr):
 
 
 # ---------------------------------------------------------------------------
-# 6/22  scalc_2a -- orquestra o calculo da matriz de fatores de forma Sij e Wir
+# 6/22  scalc_2a -- orquestra o calculo das matrizes de fatores de forma Sij (onda curta) e Lij (onda longa)
 # ---------------------------------------------------------------------------
 def scalc_2a(num_layers, max_thetar, n_thetar, n_thetak, foliage_type, lai, sai, clump):
     """
-    Monta a matriz de fatores de forma/visão Sij e os fatores de visão do
-    dossel Wir, a partir da distribuição de ângulos foliares e das
-    probabilidades de intervalo (gap probabilities) por camada.
+    Monta as matrizes de fatores de forma/visão Sij (espalhamento da onda
+    curta) e Lij (troca de onda longa, ver fmatrix_ol), a partir da
+    distribuição de ângulos foliares e das probabilidades de intervalo (gap
+    probabilities) por camada. O Wir que o Fortran devolvia não era usado.
 
     Tradução literal de scalc_2a (module_canopy.F90, linhas 1448-1520).
     Chama kernal, leaf_slope, mean_proj, gap_prob, fmatrix e smatrix.
 
-    doc ponto 7: Sij/Wir/Fijr são dimensionados aqui a partir do parâmetro
+    doc ponto 7: Sij/Lij/Fijr são dimensionados aqui a partir do parâmetro
     num_layers recebido nesta chamada (na prática, ncsnow — que pode ser
     menor que nclayers quando neve/gelo cobrem camadas do dossel), não a
     partir de uma constante fixa do módulo. Replica o dimensionamento
     assumido (assumed-size) do Fortran.
     """
     max_thetak = 30
-
-    Wir = np.zeros((num_layers + 3, max_thetar + 1))
 
     # *** núcleo p/ projeção média (por camada) da distrib. de ângulos foliares
     thetar, sinr, cosr, thetak, fk = kernal(max_thetar, max_thetak, n_thetar, n_thetak)
@@ -885,15 +922,35 @@ def scalc_2a(num_layers, max_thetar, n_thetar, n_thetak, foliage_type, lai, sai,
     # *** Fijr
     Fijr = fmatrix(num_layers, max_thetar, n_thetar, po)
 
-    # *** extrai os fatores de visão do dossel, Wir, da primeira linha de Fijr
-    for j in range(1, num_layers + 3):
-        for r in range(1, n_thetar + 2):
-            Wir[j, r] = _anint(Fijr[1, j, r], 20)
-
-    # *** Sij
+    # *** Sij e Lij
     Sij = smatrix(num_layers, max_thetar, n_thetar, sinr, cosr, Fijr)
+    Lij = smatrix(num_layers, max_thetar, n_thetar, sinr, cosr, fmatrix_ol(num_layers, n_thetar, po))
 
-    return Sij, Wir
+    return Sij, Lij
+
+
+# ---------------------------------------------------------------------------
+# feixe_direto -- interceptação da solar direta por camada (não está no Fortran, que tratava toda a solar como difusa)
+# ---------------------------------------------------------------------------
+def feixe_direto(num_layers, foliage_type, lai, clump, zen):
+    """
+    Fração do feixe direto, com zênite `zen` (graus), que cada corpo intercepta sem colisão antes: coluna no formato da do
+    céu em Sij (2..n+1 = camadas, n+2 = solo). A transmissão de cada camada é exp(−G(zen)·Ω·LAI/cos(zen)) (Beer-Lambert;
+    CLM 4.0, NCAR/TN-478, eq. 3.1 e seção 4.1; TR-04-25, eqs. 52 e 53, com a direção do sol).
+    """
+    max_thetak = 30
+    thetar, _, _, thetak, fk = kernal(MAX_THETAR, max_thetak, N_THETAR, N_THETAK)
+    g = mean_proj(num_layers, max_thetak, MAX_THETAR, N_THETAR, N_THETAK, fk,
+                  leaf_slope(num_layers, max_thetak, N_THETAK, foliage_type, thetak))
+    z = math.radians(zen)
+    coluna, chega = np.zeros(num_layers + 3), 1.0
+    for i in range(1, num_layers + 1):
+        gz = float(np.interp(z, thetar[1:N_THETAR + 2], g[i, 1:N_THETAR + 2]))
+        passa = math.exp(-gz * max(clump[i], 1e-2) * lai[i] / math.cos(z))
+        coluna[i + 1] = chega * (1.0 - passa)
+        chega *= passa
+    coluna[num_layers + 2] = chega
+    return coluna
 
 
 # ---------------------------------------------------------------------------
@@ -1168,6 +1225,15 @@ def radiosity(num_layers, Sij, psi):
 # ---------------------------------------------------------------------------
 # 3/22  canopy_moist -- interceptacao de chuva/neve, derretimento na folhagem, evapotranspiracao
 # ---------------------------------------------------------------------------
+def precipitacao(state):
+    """(chuva, neve) acima do dossel no registro, em m de água (dmet1 6 e 7 já são por registro)."""
+    d, m = state.dmet1[state.iw], state.met[state.iw]
+    pt, pt2 = _aint(m[MetCol.PT]), _aint(m[MetCol.PT2])
+    chuva = float(d[6]) if pt in (2, 4) else 0.0
+    neve = (float(d[6]) if pt == 3 else 0.0) + (float(d[7]) if pt2 == 3 else 0.0)
+    return chuva, neve
+
+
 def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
     """
     Calcula evaporação/condensação do dossel e interceptação de precipitação
@@ -1205,16 +1271,12 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
     mixrf = 0.0
     dqdtf = 0.0
     vpressf = 0.0
-    ep = 0.0
     cf = 0.0
     rpp = 0.0
-    rpf = 0.0
-    rptr = 0.0
     pdens = 0.0
     sheatcw = 0.0
     sheatcs = 0.0
     ff = 0.0
-    etr = 0.0
     taf = 0.0
     min_wat = 0.0
     max_wat = 0.0
@@ -1282,15 +1344,12 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
         max_wets[i] = _anint(max_wets[i], 20)
 
         if i == 1:
-            if _aint(state.met[state.iw, MetCol.PT]) == 2 or _aint(state.met[state.iw, MetCol.PT]) == 4:   # chuva
-                precip[i] = state.dmet1[state.iw, 6] * state.timstep                   # m/passo (hora parcial)
-            elif _aint(state.met[state.iw, MetCol.PT]) == 3:                          # neve
-                precip1[i] = state.dmet1[state.iw, 6] * state.timstep
-            elif _aint(state.met[state.iw, MetCol.PT2]) == 3:                         # neve
-                precip1[i] = state.dmet1[state.iw, 7] * state.timstep
+            precip[i], precip1[i] = precipitacao(state)
         else:
-            precip[i] = max(0.0, precip[i - 1] - stcl[i - 1])
-            precip1[i] = max(0.0, precip1[i - 1] - stcs[i - 1])
+            # TR-04-25, p. 29: Pr(i) = Pr(i−1) − I(i−1) + D(i−1). O Fortran descontava a lâmina acumulada e perdia o que
+            # goteja: com a folha molhada a chuva sumia antes do solo.
+            precip[i] = max(0.0, precip[i - 1] - interc[i - 1] + drip[i - 1])
+            precip1[i] = max(0.0, precip1[i - 1] - interc1[i - 1] + drip1[i - 1])
         precip[i] = _anint(precip[i], 20)
         precip1[i] = _anint(precip1[i], 20)
 
@@ -1302,7 +1361,7 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
         if precip[i] > 0.0:                                                  # chuva
             interc[i] = precip[i] * (1.0 - math.exp(-t1)) * sigfhi[i]            # m
             interc[i] = max(0.0, min(interc[i], max_wetl[i]))
-        elif precip1[i] > 0.0:                                               # neve
+        if precip1[i] > 0.0:                                                 # neve
             interc1[i] = precip1[i] * (1.0 - math.exp(-t1)) * sigfhi[i]          # m
             interc1[i] = max(0.0, min(interc1[i], max_wets[i]))
 
@@ -1324,7 +1383,7 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
                 kths = 0.138 - 1.01 * pdens1 + 3.233 * pdens1 * pdens1
                 kths = min(max(0.138, kths), 1.0)
             meltc[i] = _fdiv(kths, stcs[i]) * tai[i] * state.timstep * 3.6e3 / (pdens1 * LHFUS)
-            meltc[i] = max(0.0, min(stcs[i] * pdens / pdens1, meltc[i]))
+            meltc[i] = max(0.0, min(stcs[i], meltc[i]))                     # m de água, como stcs
             meltc[i] = _anint(meltc[i], 20)
             stcs[i] = stcs[i] - meltc[i]
         stcs[i] = _anint(stcs[i], 20)
@@ -1335,6 +1394,10 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
             stcl[i] = max_wetl[i]
         drip[i] = _anint(drip[i], 20)
         stcl[i] = _anint(stcl[i], 20)
+
+    # o que passa pelo dossel antes do orvalho, que goteja no laço abaixo
+    rain = precip[ncsnow] - interc[ncsnow] + drip[ncsnow]
+    snow = precip1[ncsnow] - interc1[ncsnow] + drip1[ncsnow]
 
     # raízes ------------------------------------------------------------------
     state.trmhm = 0.0                                                          # taxa máx. de transpiração (m/s)
@@ -1348,8 +1411,9 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
 
         state.trmhm += state.frh[i]
         f2a += state.rk[state.vegh_type, i] * state.soil_moist[i]
-        min_wat += state.nsoilp[i, 16]
-        max_wat += state.nsoilp[i, 17]
+        # com o peso das raízes, como f2a: ver module_lowveg
+        min_wat += state.rk[state.vegh_type, i] * state.nsoilp[i, 16]
+        max_wat += state.rk[state.vegh_type, i] * state.nsoilp[i, 17]
 
     ff = 1.0
     state.trmhm = 1.5e-7 * state.sigfh * ff * state.trmhm                            # m/s
@@ -1363,8 +1427,7 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
 
     # _fdiv: max_wat==min_wat é possível -- ver a mesma protecao em module_lowveg.py
     f2 = max(0.0, min(1.0, _fdiv(f2a - min_wat, max_wat - min_wat)))
-    if f2 > EPS:
-        f2 = 1.0 / f2
+    f2 = 1.0 / max(f2, 1e-6)                                              # sem água, estômatos fechados: ver module_lowveg
 
     for i in range(1, ncsnow + 1):
         c2 = rh_prof[i] * 1e-2
@@ -1393,80 +1456,70 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
         rhoaf = _anint(rhoaf, 20)
 
         if ful[i] > EPS:
-            cf = 1.0 + 0.3 / ful[i]                                          # coef. de transf. em bloco
+            cf = 0.01 * (1.0 + 0.3 / ful[i])                                 # Deardorff (1978); TR-04-25, eq. 10
             ra[i] = 1.0 / (cf * ful[i])                                      # resist. atmosférica (s/m)
         else:
             cf = 0.0
             ra[i] = 0.0
-        cf = _anint(state.sigfh * cf, 20)
+        # TR-04-25, eqs. 10 e 60: sem o 0,01 a troca saía 100 vezes maior, e sigma_c não entra em cf (como na rasteira).
+        cf = _anint(cf, 20)
         ra[i] = _anint(ra[i], 20)
 
-        if ra[i] + rl[i] > EPS:
-            rpp = ra[i] / (ra[i] + rl[i])                                    # umectação da vegetação
+        # Latente da folha (TR-04-25, eqs. 64 e 65; mesma conta de module_lowveg): rpp·(q_af − q_sat). O Fortran usava
+        # q_af − rpp·q_sat: com os estômatos fechados a folha seca condensava o vapor do ar.
+        # `troca` é o latente em m/s de água por unidade de (q_sat − q_af), e q_sat − q_af = seco/(base + peso·rpp).
+        rpp = _fdiv(ra[i], ra[i] + rl[i]) if ra[i] > EPS else 0.0
+        peso = 0.65 * sigfhi[i]
+        base = 1.0 - peso
+        seco = base * (mixrf - mixra)
+        # A água é por área de solo, como a chuva interceptada e o teto das raízes; os fluxos ef e chf, por área de dossel.
+        troca = state.sigfh * lai[i] * cf * ful[i] * rhoaf / dense(wetbulba, 0.0, Phase.WATER)
+        neve = stcs[i] > EPS
+        lamina, cap = (stcs[i], max_wets[i]) if neve else (stcl[i], max_wetl[i])
+        if seco < 0.0:
+            rpp = 1.0                                                        # orvalho: não há estômato no caminho
+            lamina -= troca * seco / (base + peso) * state.timstep * 3.6e3    # m
+        else:
+            # Os estômatos fecham até o que as raízes ainda sustentam (eq. 28).
+            teto = state.trmhm - state.etrh
+            if troca * seco > teto * (base + peso):
+                rpp = min(rpp, teto * base / (troca * seco - teto * peso))
+            # A parte molhada, (lâmina/capacidade)^(2/3), evapora sem estômato, até a lâmina acabar no passo.
+            seca, molhada = rpp, min(1.0, (lamina / cap) ** (2.0 / 3.0)) if cap > EPS and lamina > EPS else 0.0
+            resta = lamina / (state.timstep * 3.6e3)                         # m/s
+            rpp = seca + molhada * (1.0 - seca)
+            if troca * molhada * seco > resta * (base + peso * rpp):
+                molhada = resta * (base + peso * seca) / (troca * seco - resta * peso * (1.0 - seca))
+                rpp = seca + molhada * (1.0 - seca)
+            lamina -= troca * molhada * seco / (base + peso * rpp) * state.timstep * 3.6e3
+            state.etrh += troca * (rpp - molhada) * seco / (base + peso * rpp)
         rpp = min(max(0.0, _anint(rpp, 20)), 1.0)
+        d1 = base + peso * rpp
+        qaf = (base * mixra + peso * rpp * mixrf) / d1
 
-        d1 = 1.0 - 0.65 * sigfhi[i] * (1.0 - rpp)
-        qaf = ((1.0 - 0.65 * sigfhi[i]) * mixra + 0.65 * sigfhi[i] * rpp * mixrf) / d1
-        ep = lai[i] * cf * (rhoaf / dense(wetbulba, d1, Phase.WATER)) * ful[i] * (qaf - rpp * mixrf)  # evap. potencial (m/s)
+        if neve:
+            stcs[i] = min(lamina, cap)
+            snow += max(0.0, lamina - cap)
+        else:
+            stcl[i] = min(lamina, cap)
+            rain += max(0.0, lamina - cap)
 
-        if rpp * mixrf >= qaf or state.trmhm <= EPS:
-            if f2 > min_wat and ep <= EPS:
-                ep = 0.0
-        ep = _anint(ep, 20)
-
-        if rl[i] + ra[i] > EPS:
-            # doc ponto 4: rpf/rptr NÃO são reiniciadas a cada i — se esta
-            # condição for falsa, ficam com o valor da iteração anterior
-            # (mesmo comportamento do Fortran original, preservado).
-            ff = 0.0                                                         # folha seca: tudo passa pelos estômatos
-            if stcs[i] > 0.0:
-                ff = _fdiv(stcs[i], max_wets[i]) ** (2.0 / 3.0)
-            elif stcl[i] > 0.0:
-                ff = _fdiv(stcl[i], max_wetl[i]) ** (2.0 / 3.0)
-            rpf = 1.0 - (rl[i] / (rl[i] + ra[i])) * (1.0 - ff)
-            rptr = (ra[i] / (rl[i] + ra[i])) * (1.0 - ff)
-
-        rptr = min(max(0.0, rptr), 1.0)
-        rptr = _anint(rptr, 20)
-        rpf = min(max(0.0, rpf), 1.0)
-        rpf = _anint(rpf, 20)
-
-        ef[i] = rpf * ep                                                     # evap. potencial da folha (m/s)
-        ef[i] = _anint(ef[i], 20)
-        etr = min(state.trmhm, rptr * ep)                                     # transpiração da folha (m/s)
-        etr = _anint(etr, 20)
-        # A água que as raízes cedem. Aqui ep < 0 quando a folha evapora.
-        # ponytail: o latente do dossel alto ainda sai grande demais (testes 18 e 20); o teto da eq. 28 segura.
-        state.etrh = min(state.trmhm, state.etrh + max(0.0, -rptr * ep))
-
-        if stcs[i] > EPS:
-            stcs[i] = stcs[i] - (ef[i] - etr) * (state.timstep * 3.6e3)         # m
-            if stcs[i] > max_wets[i]:
-                drip1[i] = drip1[i] + (stcs[i] - max_wets[i])                # m
-                stcs[i] = max_wets[i]                                        # m
-        elif stcl[i] > EPS:
-            stcl[i] = stcl[i] - (ef[i] - etr) * (state.timstep * 3.6e3)         # m
-            if stcl[i] > max_wetl[i]:
-                drip[i] = drip[i] + (stcl[i] - max_wetl[i])                  # m
-                stcl[i] = max_wetl[i]                                        # m
-
-        drip[i] = max(0.0, _anint(drip[i], 20))
         stcl[i] = max(0.0, _anint(stcl[i], 20))
-        drip1[i] = max(0.0, _anint(drip1[i], 20))
         stcs[i] = max(0.0, _anint(stcs[i], 20))
 
-        ef[i] = rhoaf * lai[i] * cf * ful[i] * (qaf - rpp * mixrf)           # kg/m^2*s
-        defv[i] = rhoaf * lai[i] * cf * ful[i] * rpp * dqdtf * (0.65 * sigfhi[i] / d1 - 1.0)
+        ef[i] = rhoaf * lai[i] * cf * ful[i] * rpp * (qaf - mixrf)           # kg/m^2*s
+        defv[i] = rhoaf * lai[i] * cf * ful[i] * rpp * dqdtf * (peso * rpp / d1 - 1.0)
 
         ef[i] = _anint(ef[i], 20)
         defv[i] = _anint(defv[i], 20)
 
-        tot_ep = tot_ep + ef[i] * rpf
+        tot_ep = tot_ep + state.sigfh * ef[i]
 
         if abs(lai[i]) <= EPS:
             chf[i] = 0.0
         else:
-            chf[i] = max(0.0, 1.1 * lai[i] * rhoaf * spheats(taf, Phase.DRY_AIR) * cf * ful[i])  # folhagem (W/m^2*K)
+            # W/m^2*K; os 2,0 são a troca sem vento, e0 (TR-04-25, eq. 60; o Fortran não tinha)
+            chf[i] = 2.0 + max(0.0, 1.1 * lai[i] * rhoaf * spheats(taf, Phase.DRY_AIR) * cf * ful[i])
         chf[i] = _anint(chf[i], 20)
 
         pheat[i] = (1e-2 * sigfhi[i]
@@ -1476,10 +1529,10 @@ def canopy_moist(state: FasstState, ncsnow, lai, x, ful, rh_prof, tai):
         dpheat[i] = -1e-2 * sigfhi[i] * (sheatcw * pdens * interc[i] + sheatcs * pdens1 * interc1[i])
         dpheat[i] = _anint(dpheat[i], 20)
 
-    rain = max(0.0, (precip[ncsnow] + drip[ncsnow]))                       # m
+    rain = max(0.0, rain)                                                  # m
     rain = _anint(rain, 20)
 
-    snow = max(0.0, (precip1[ncsnow] + drip1[ncsnow]))                     # m
+    snow = max(0.0, snow)                                                  # m
     snow = _anint(snow, 20)
 
     tot_ep = _anint(tot_ep, 15)
@@ -1537,7 +1590,7 @@ def qfunc(xi, chfi, sigfh, taii):
 # ---------------------------------------------------------------------------
 # 14/22  feval -- monta o residuo (fx) e a jacobiana (dfx) do balanco de energia por camada
 # ---------------------------------------------------------------------------
-def feval(num_layers, icall, Sij, x, epsc, alp, bta, btg, a, ef, defv, chf,
+def feval(num_layers, Eij, x, bta, btg, a, ef, defv, chf,
           sigfhi, tai, pheat, dpheat):
     """
     Monta o vetor de resíduos do balanço de energia (fx) e sua matriz
@@ -1547,13 +1600,9 @@ def feval(num_layers, icall, Sij, x, epsc, alp, bta, btg, a, ef, defv, chf,
     são positivos para fluxo entrando no dossel; LE, H são positivos para
     fluxo saindo do dossel.
 
-    Tradução literal de feval (module_canopy.F90, linhas 2129-2233).
+    Traduzido de feval (module_canopy.F90, linhas 2129-2233), com a onda longa
+    de `onda_longa` (Eij) no lugar de alp·Sij e da emissão fixa de 2·εσT⁴.
     """
-    lecan = 0.0
-    lwabs = 0.0
-    lwemit = 0.0
-
-    two_fac = np.zeros(num_layers + 1)
     drx = np.zeros(num_layers + 1)
     dbx = np.zeros(num_layers + 1)
     dqx = np.zeros(num_layers + 1)
@@ -1565,7 +1614,7 @@ def feval(num_layers, icall, Sij, x, epsc, alp, bta, btg, a, ef, defv, chf,
 
     for i in range(1, num_layers + 1):
         # escala H e LE pelo LAI
-        bx[i], dbx[i] = bfunc(epsc[i], x[i])
+        bx[i], dbx[i] = bfunc(1.0, x[i])                                 # a emissividade está em Eij
         qx[i], dqx[i] = qfunc(x[i], chf[i], sigfhi[i], tai[i])
 
         lhevap = 2500775.6 - 2369.729 * tai[i]                           # J/kg = (m/s)^2
@@ -1573,66 +1622,37 @@ def feval(num_layers, icall, Sij, x, epsc, alp, bta, btg, a, ef, defv, chf,
         drx[i] = _anint(defv[i] * lhevap, 20)
 
     for il in range(1, num_layers + 1):
-        lw_abs = 0.0
-        lecan = lecan + rx[il]
+        lw = bta * Eij[il + 1, 1] + btg * Eij[il + 1, num_layers + 2]
         for j in range(1, num_layers + 1):
-            lw_abs = lw_abs + bx[j] * Sij[il + 1, j + 1]
-            two_fac[il] = two_fac[il] + Sij[j + 1, il + 1]
-        two_fac[il] = two_fac[il] + Sij[1, il + 1] + Sij[num_layers + 2, il + 1]  # deveria ser exatamente 2.0
+            lw = lw + bx[j] * Eij[il + 1, j + 1]
 
-        fx[il] = (alp[il] * SIGMA * (bta * Sij[il + 1, 1] + lw_abs + btg * Sij[il + 1, num_layers + 2])
-                  - two_fac[il] * SIGMA * bx[il]
-                  + a[il] + qx[il] + rx[il] + pheat[il])
+        fx[il] = SIGMA * lw + a[il] + qx[il] + rx[il] + pheat[il]
         fx[il] = _anint(fx[il], 20)
-
-        if icall == 1:
-            lwabs = lwabs + alp[il] * SIGMA * (bta * Sij[il + 1, 1] + lw_abs + btg * Sij[il + 1, num_layers + 2])
-            lwemit = lwemit + two_fac[il] * SIGMA * bx[il]
 
     for il in range(1, num_layers + 1):
         for j in range(1, num_layers + 1):
+            dfx[il, j] = SIGMA * dbx[j] * Eij[il + 1, j + 1]
             if j == il:
-                dfx[il, j] = (alp[il] * SIGMA * dbx[il] * Sij[il + 1, j + 1]
-                              - two_fac[il] * SIGMA * dbx[il] + dqx[il] + drx[il] + dpheat[il])
-            else:
-                dfx[il, j] = alp[il] * SIGMA * dbx[j] * Sij[il + 1, j + 1]
+                dfx[il, j] += dqx[il] + drx[il] + dpheat[il]
             dfx[il, j] = _anint(dfx[il, j], 20)
 
     return bx, qx, rx, fx, dfx
 
 
 # ---------------------------------------------------------------------------
-# 17/22  output -- fluxos de onda longa ceu/dossel/solo; energia total que chega ao solo (bgr)
+# 17/22  output -- energia total de onda longa que chega ao solo (bgr)
 # ---------------------------------------------------------------------------
-def output(num_layers, Sij, bx, btg, bta):
+def output(num_layers, Eij, bx, btg, bta):
     """
-    Fluxos de onda longa trocados entre céu, camadas foliares e solo (para
-    diagnóstico/saída) e a energia total de onda longa que chega ao solo (bgr).
-
-    Tradução literal de output (module_canopy.F90, linhas 2323-2391).
-    Nota: na matriz Sij, o índice num_layers+2 é o solo e o índice 1 é o céu
-    (camada 2 é o topo do dossel); nos demais arrays, num_layers+1 é o solo.
+    Energia total de onda longa que chega ao solo (bgr; TR-04-25, eq. 57), do
+    céu, das camadas e do próprio solo refletida pelas folhas. Os fluxos por
+    par que o Fortran também calculava (linhas 2323-2391) não eram usados.
     """
-    bx_tognd = np.zeros(num_layers + 1)
-    bx_fromgnd = np.zeros(num_layers + 1)
-    bx_tosky = np.zeros(num_layers + 2)
-    bx_fromsky = np.zeros(num_layers + 2)
-
-    bgr = 0.0
-
+    solo = num_layers + 2
+    bgr = bta * Eij[solo, 1] + btg * Eij[solo, solo]
     for i in range(1, num_layers + 1):
-        bx_tosky[i] = SIGMA * bx[i] * Sij[1, i + 1]                   # da camada i para o céu
-        bx_tognd[i] = SIGMA * bx[i] * Sij[num_layers + 2, i + 1]      # da camada i para o solo
-        bgr = bgr + bx_tognd[i]
-        bx_fromsky[i] = SIGMA * bta * Sij[i + 1, 1]                   # do céu para a camada i
-        bx_fromgnd[i] = SIGMA * btg * Sij[i + 1, num_layers + 2]      # do solo para a camada i
-
-    bx_tosky[num_layers + 1] = SIGMA * btg * Sij[1, num_layers + 2]           # do solo para o céu
-    bx_fromsky[num_layers + 1] = SIGMA * bta * Sij[num_layers + 2, 1]         # do céu para o solo
-    bgr = bgr + bx_fromsky[num_layers + 1]                               # total que chega ao solo
-    bgr = _anint(bgr, 20)
-
-    return bgr
+        bgr = bgr + bx[i] * Eij[solo, i + 1]
+    return _anint(SIGMA * bgr, 20)
 
 
 # ---------------------------------------------------------------------------
@@ -1641,7 +1661,7 @@ def output(num_layers, Sij, bx, btg, bta):
 # ---------------------------------------------------------------------------
 # 1/22  canopy_met -- ponto de entrada publico -- orquestra um passo de tempo completo do dossel
 # ---------------------------------------------------------------------------
-def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState, oldsd):
+def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState, oldsd, solo=None):
     """
     Calcula os perfis de temperatura e fluxos de energia do dossel para um
     passo de tempo. Tradução literal de canopy_met (Fortran), preservando
@@ -1663,8 +1683,6 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
     # ---- variáveis locais (zeradas a cada chamada, como no Fortran) -------
     iterations = 0
     ncsnow = 0
-    icall = 1
-    ll = 0
     dzflag = 0
     zos = 0.0
     fmu = 0.0
@@ -1681,21 +1699,17 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
     lw = 0.0
     ftg = 0.0
     laim = 0.0
+    p_dir = None        # transmissão do feixe direto até o solo; None sem direta no registro
     wscorr = 0.0
     zu = 0.0
     rain = 0.0
     snow = 0.0
-    temp = 0.0
     tot_ep = 0.0
-    dtop = 0.0
     aground = 0.0
     zdc = 0.0
     zo = 0.0
     bgr = 0.0
     sumdx = 0.0
-    tsign = 0.0
-    ii = 0
-    j = 0
 
     sabs = np.zeros(NC)
     a = np.zeros(NC)
@@ -1721,8 +1735,6 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
     xco = np.zeros(NC)
     stcl = np.zeros(NC)
     stcs = np.zeros(NC)
-    Sij = np.zeros((NC2, NC2))
-    Wir = np.zeros((NC2, MAX_THETAR + 1))
     bx = np.zeros(NC)
 
     ttemp = state.toptemp
@@ -1747,11 +1759,12 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
     bta = _anint((lw / SIGMA), 20)                             # normalized by St.Bolz. constant
 
     if _aint(abs(state.met[state.iw, MetCol.IRUP] - state.mflag) * 1e5) * 1e-5 <= EPS:
-        if ttemp > EPS and state.ftemp > EPS:
+        t_solo, t_rasteira = solo or (ttemp, state.ftemp)     # solo: do mesmo registro (ver fasst_main)
+        if t_solo > EPS and t_rasteira > EPS:
             btg = ((1.0 - state.sigfl) * ((1.0 - state.emis) * state.dmet1[state.iw, 2]
-                                        + state.emis * SIGMA * ttemp ** 4.0)
+                                        + state.emis * SIGMA * t_solo ** 4.0)
                    + state.sigfl * ((1.0 - state.epf) * state.dmet1[state.iw, 2]
-                                 + state.epf * SIGMA * state.ftemp ** 4.0))     # W/m^2 (-)
+                                 + state.epf * SIGMA * t_rasteira ** 4.0))     # W/m^2 (-)
             btg = _anint(btg, 20)
     else:
         btg = state.met[state.iw, MetCol.IRUP]
@@ -1764,8 +1777,6 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
             x[i] = 0.9 * ta                                                 # inicializa camadas na temp. do ar (C)
             state.storcl[i] = 0.0                                    # água armazenada nas folhas (m)
             state.storcs[i] = 0.0                                    # neve armazenada nas folhas
-            if state.infer_test == 0:
-                state.avect[0, i] = x[i]
 
         if state.infer_test == 1:
             for i in range(1, NCLAYERS + 1):
@@ -1804,16 +1815,16 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
     laim = _anint(laim, 20)
 
     # sigfh: Ramirez e Senarath (2000), J. Climate, 13(22), p.4050-
-    sigfh = state.veg_prp[state.vegh_type, 2] - (1.0 - ftg) * (state.veg_prp[state.vegh_type, 2] - state.veg_prp[state.vegh_type, 3])
-    if sigfh < state.veg_prp[state.vegh_type, 2]:
-        sigfh = state.veg_prp[state.vegh_type, 2]
-    if sigfh > state.veg_prp[state.vegh_type, 3]:
-        sigfh = state.veg_prp[state.vegh_type, 3]
-    sigfh = sigfh * 1e-2
+    # TR-04-25, eq. 2: entre o mínimo (coluna 3) e o máximo (coluna 2), que vale acima de 298 K. O Fortran trocava as duas travas e dava sempre o mínimo.
+    cmax, cmin = state.veg_prp[state.vegh_type, 2], state.veg_prp[state.vegh_type, 3]
+    sigfh = (cmax if state.stt[state.refn] > 298.0 else max(cmin, min(cmax, cmax - (1.0 - ftg) * (cmax - cmin)))) * 1e-2
     if season == state.iseason and abs(state.isigfh - SPFLAG) > EPS:
         sigfh = state.isigfh
     if abs(state.isigfh - SPFLAG) > EPS and (sigfh > state.isigfh and state.iseason >= season):
         sigfh = state.isigfh
+    if laim < 0.05:         # a fração não depende do LAI: sem folhas, o solo é nu (CLM 4.0, NCAR/TN-478, seção 2.3, que zera a área
+        # de folhas abaixo desse valor; os caules aqui não trocam nada)
+        sigfh = 0.0
     sigfh = _anint(sigfh, 20)
     state.sigfh = sigfh
 
@@ -1842,15 +1853,20 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
         dzveg1[i] = _anint(dzveg1[i], 20)
         if dzveg1[i] <= EPS:
             dzflag = 1
-        sai[i] = state.veg_prp[state.vegh_type, 7] * (1.0 - state.laif[i])
-        sai[i] = _anint(sai[i], 20)
+        # TR-04-25, eq. 52: só as folhas interceptam a radiação. O Fortran somava aqui veg_prp(7)·(1 − laif), e a coluna 7
+        # é a lâmina máxima (mm), não o SAI: sem folhas, esses caules absorviam radiação sem trocar calor com o ar.
+        sai[i] = 0.0
+
+    if sigfh <= EPS:                # sem folhas ou com fração 0 não há camada a resolver
+        ncsnow = 0
 
     if ncsnow != 0:
         # determina o material da superfície (solo) e ajusta parâmetros
         psi[ncsnow + 1] = (1.0 - state.sigfl) * psi[NCLAYERS + 1] + state.sigfl * state.albf   # albedo da superfície
         epstg = state.emis                                                     # emissividade da superfície
 
-        Sij, Wir = scalc_2a(ncsnow, MAX_THETAR, N_THETAR, N_THETAK, foliage_type, lai, sai, clump)
+        Sij, Lij = scalc_2a(ncsnow, MAX_THETAR, N_THETAR, N_THETAK, foliage_type, lai, sai, clump)
+        Eij = onda_longa(Lij[:ncsnow + 3, :ncsnow + 3], epsc[:ncsnow + 1])
 
         # desloc. altura e comprimento de rugosidade do dossel
         sum_lai = sum(lai[1:ncsnow + 1])
@@ -1859,11 +1875,11 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
         zdc, zo = roughness(sum_lai, sum_sai, state.zh, htemp)
 
         # perfil de vento e umidade relativa no dossel
-        wind_prof, rh_prof, tai = windprofile(ncsnow, state.zh, glb, sigfh, dzveg1)
+        wind_prof, rh_prof = windprofile(ncsnow, state.zh, sigfh, dzveg1)
 
         # fator de correção logarítmico do vento
         wscorr = math.log((state.zh - zdc) / zo) / math.log((zu - zdc) / zo)
-        fmuh = fmu * wscorr                                                 # vento no topo do dossel
+        fmuh = max(2.0, fmu) * wscorr      # vento no topo do dossel; W' >= 2 m/s (TR-04-25, eq. 61 e seção 1.2.2)
         for i in range(1, ncsnow + 1):
             ful[i] = _anint(fmuh * wind_prof[i], 20)
 
@@ -1874,8 +1890,16 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
                 rh_prof[i] = 1e-1
             rh_prof[i] = _anint(rh_prof[i], 20)
 
-            tai[i] = _anint(ta * tai[i], 20)                      # C
+            tai[i] = ta     # C; a folha entra em qfunc: Taf = (1 − 0,65σ)·Ta + 0,65σ·Tc (TR-04-25, eq. 62)
 
+        # Só a primeira colisão distingue a direta da difusa; o que as folhas espalham é difuso (Sij). Sem direta ou zênite no
+        # registro, tudo é difuso.
+        direta, zen = state.dmet1[state.iw, 9], state.met[state.iw, MetCol.ZEN]
+        if abs(direta - state.mflag) > EPS and 0.0 < direta <= glb * 1.001 and 0.0 <= zen < 90.0:
+            f_dir = min(1.0, direta / glb)
+            coluna = feixe_direto(ncsnow, foliage_type, lai, clump, zen)
+            p_dir = coluna[ncsnow + 2]
+            Sij[:, 1] = f_dir * coluna + (1.0 - f_dir) * Sij[:, 1]
         sabs, aground = radiosity(ncsnow, Sij, psi)
 
         sumdx = 0.0
@@ -1889,17 +1913,13 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
                 state, ncsnow, lai, x, ful, rh_prof, tai)
 
             bx, qx, rx, fx, dfx = feval(
-                ncsnow, icall, Sij, x, epsc, alp, bta, btg, a, ef, defv, chf,
+                ncsnow, Eij, x, bta, btg, a, ef, defv, chf,
                 sigfhi, tai, pheat, dpheat)
 
             dx = solve(ncsnow, fx, dfx)
 
             sumdx = 0.0
-            dtop = 2.5
             for i in range(1, ncsnow + 1):
-                tsign = 0.0
-                if abs(dx[i]) > EPS:
-                    tsign = _anint(abs(dx[i]) / dx[i])
                 x[i] = x[i] + dx[i]                                          # C
                 x[i] = _anint(x[i], 15)
 
@@ -1909,7 +1929,7 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
             if iterations >= MAX_ITER:
                 break
 
-        if iterations >= MAX_ITER:
+        if abs(sumdx) > TOL:
             m = state.met[state.iw]
             reg = (int(m[MetCol.YEAR]), int(m[MetCol.DOY]), int(m[MetCol.HR]), float(sumdx))
             canopy.nao_convergidos.append(reg)
@@ -1921,16 +1941,20 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
             state.error_type = 2
 
         bx, qx, rx, fx, dfx = feval(
-            ncsnow, icall, Sij, x, epsc, alp, bta, btg, a, ef, defv, chf,
+            ncsnow, Eij, x, bta, btg, a, ef, defv, chf,
             sigfhi, tai, pheat, dpheat)
 
-        icall = 0
-        bgr = output(ncsnow, Sij, bx, btg, bta)
+        bgr = output(ncsnow, Eij, bx, btg, bta)
 
     if ncsnow < NCLAYERS:
         if ncsnow == 0:
+            # sem dossel acima da neve, ou sem folhas: tudo passa, com a água que estava nele, e nada transpira
             aground = 1.0
             bgr = lw
+            rain, snow = precipitacao(state)
+            rain += sum(state.storcl[1:NCLAYERS + 1])
+            snow += sum(state.storcs[1:NCLAYERS + 1])
+            state.etrh = 0.0
         for i in range(ncsnow + 1, NCLAYERS + 1):
             state.storcl[i] = 0.0
             state.storcs[i] = 0.0
@@ -1946,38 +1970,14 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
             if dzveg1[i] <= EPS:
                 state.storcl[i] = 0.0
                 state.storcs[i] = 0.0
-                x[i] = tai[i] - TREF
+                x[i] = tai[i]
 
-    ll = 2
-    if state.timstep >= 2:
-        ll = 1
     for i in range(1, NCLAYERS + 1):
         state.storcl[i] = _anint(stcl[i], 20)
         state.storcs[i] = _anint(stcs[i], 20)
 
-        if state.iw > ll or (state.iw == ll and state.infer_test == 1):
-            j = 0
-            temp = state.avect[j + 1, i]
-            while j < ll:
-                state.avect[j, i] = temp
-                j += 1
-                if j <= ll - 1:
-                    temp = state.avect[j + 1, i]
-            state.avect[ll, i] = x[i]
-            ii = ll
-            j = ll
-        else:
-            j = state.iw
-            state.avect[j, i] = x[i]
-            ii = state.iw
-            j = state.iw
-
-        sumt = 0.0
-        while j > -1:
-            sumt = sumt + state.avect[j, i]
-            j -= 1
-
-        x[i] = sumt / float(ii + 1)
+        # O Fortran gravava aqui a média móvel dos últimos registros (avect): a temperatura que saía, e que voltava como
+        # estado, não fechava o balanço das camadas. avect fica só no arquivo de reinício (read_old_data).
         x[i] = _anint(x[i], 10)
 
         state.canopy_temp[i, state.iw] = _anint((x[i] + TREF), 10)   # K
@@ -1985,15 +1985,21 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
         state.stor[i + NCLAYERS] = state.storcs[i]
 
     # usa efeitos calculados do dossel p/ estimar temp. do ar, solar, IR, vento
+    # O dossel cobre a fração sigma_c do solo; o resto recebe o tempo sem dossel (a mesma ponderação da rasteira, TR-04-25,
+    # eqs. 1 e 11). A chuva já vem ponderada: só a interceptada depende da fração. O Fortran punha o solo inteiro sob ele. A rasteira continua sob
+    # o dossel (TR-04-25, seção 3) e no aberto.
+    aberto = 1.0 - state.sigfh
+    aground = aberto + state.sigfh * aground
+    bgr = aberto * lw + state.sigfh * bgr
     state.dmet1[state.iw, 1] = aground * glb                                     # solar total acima do dossel (W/m^2)
     if state.dmet1[state.iw, 1] < 1e-2:
         state.dmet1[state.iw, 1] = 0.0
     state.dmet1[state.iw, 2] = bgr                                               # IR acima do dossel (W/m^2)
 
     if ncsnow != 0:
-        state.dmet1[state.iw, 3] = ful[ncsnow]                                   # vento acima do dossel (m/s)
+        state.dmet1[state.iw, 3] = aberto * fmu + state.sigfh * ful[ncsnow]      # vento no solo (m/s)
         state.dmet1[state.iw, 4] = tai[ncsnow] + TREF                         # temp. do ar acima do dossel (K)
-        state.dmet1[state.iw, 5] = rh_prof[ncsnow]                               # umidade relativa acima do dossel (%)
+        state.dmet1[state.iw, 5] = aberto * rh + state.sigfh * rh_prof[ncsnow]   # umidade relativa no solo (%)
 
     state.dmet1[state.iw, 6] = rain
     state.dmet1[state.iw, 7] = snow
@@ -2009,8 +2015,12 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
     if state.met[state.iw, MetCol.TSOL] > EPS and state.dmet1[state.iw, 1] > EPS:
         if _aint(abs(state.dmet1[state.iw, 8] - state.mflag) * 1e5) * 1e-5 > EPS:
             state.dmet1[state.iw, 8] = state.dmet1[state.iw, 8] * state.dmet1[state.iw, 1] / state.met[state.iw, MetCol.TSOL]  # solar refletido (W/m^2)
-        state.dmet1[state.iw, 9] = state.dmet1[state.iw, 9] * state.dmet1[state.iw, 1] / state.met[state.iw, MetCol.TSOL]        # solar direto (W/m^2)
-        state.dmet1[state.iw, 10] = state.dmet1[state.iw, 10] * state.dmet1[state.iw, 1] / state.met[state.iw, MetCol.TSOL]      # solar difuso (W/m^2)
+        if p_dir is None:
+            state.dmet1[state.iw, 9] = state.dmet1[state.iw, 9] * state.dmet1[state.iw, 1] / state.met[state.iw, MetCol.TSOL]    # solar direto (W/m^2)
+            state.dmet1[state.iw, 10] = state.dmet1[state.iw, 10] * state.dmet1[state.iw, 1] / state.met[state.iw, MetCol.TSOL]  # solar difuso (W/m^2)
+        else:
+            state.dmet1[state.iw, 9] *= aberto + state.sigfh * p_dir
+            state.dmet1[state.iw, 10] = state.dmet1[state.iw, 1] - state.dmet1[state.iw, 9]
     else:
         if _aint(abs(state.dmet1[state.iw, 8] - state.mflag) * 1e5) * 1e-5 > EPS:
             state.dmet1[state.iw, 8] = 0.0

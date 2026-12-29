@@ -175,8 +175,10 @@ Pontos de atencao (comportamento do original preservado)
    consta.
 """
 
+import copy
+import logging
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, is_dataclass
 
 from .albedo_emis import AlbedoEmisState, albedo_emis
 from .constants import EPS, MOVERLAP, NCLAYERS, PI, TREF
@@ -417,12 +419,15 @@ def step1(state: FasstState):
         state.sigfl = 0.0
 
 
-def step2(state: FasstState, fm: FasstMainState, oldsd, code2):
-    """STEP 2 (linhas 200-216): temperatura/umidade do dossel. Devolve `code2`."""
+def step2(state: FasstState, fm: FasstMainState, oldsd, code2, solo=None):
+    """STEP 2 (linhas 200-216): temperatura/umidade do dossel. Devolve `code2`.
+
+    `solo`: `(toptemp, ftemp)` que emite para o dossel; None usa o do registro anterior, como no Fortran.
+    """
     iw = state.iw
     met = state.met
     if state.veg_flagh == 1:
-        canopy_met(state, fm.canopy, fm.alb, oldsd)            # oldsd do passo ANTERIOR (ponto 18)
+        canopy_met(state, fm.canopy, fm.alb, oldsd, solo)      # oldsd do passo ANTERIOR (ponto 18)
         if state.dmet1[iw, 7] > 0.0:
             met[iw, MetCol.PT2] = 3.0
         if state.dmet1[iw, 6] <= EPS:
@@ -747,6 +752,21 @@ def _print_start(iw, iend):
     print("  Start of run%12d of%12d runs" % (iw, iend))
 
 
+def _copia(state, fm):
+    """Cópia do estado e dos `save`; os arquivos abertos continuam os mesmos."""
+    arquivos = {id(v): v for v in vars(state).values() if hasattr(v, "write")}
+    return copy.deepcopy((state, fm), arquivos)
+
+
+def _restaura(alvo, copia):
+    """Devolve `alvo` ao que era em `copia`, sem trocar os objetos (`OpenWaterState` aponta para os de `fm`)."""
+    for nome, v in vars(copia).items():
+        if is_dataclass(v):
+            _restaura(getattr(alvo, nome), v)
+        else:
+            setattr(alvo, nome, v)
+
+
 def fasst_main(state: FasstState, fm: FasstMainState, nprint, sprint, frozen,
                nstr_flag, sdensi, surfdepth, code2, code3, code4, code5,
                first_loop, phie, pdens, oldsd, oldhi):
@@ -770,8 +790,26 @@ def fasst_main(state: FasstState, fm: FasstMainState, nprint, sprint, frozen,
         _print_start(iw, state.iend)
 
     step1(state)
-    code2 = step2(state, fm, oldsd, code2)
-    code3, code5, pdens, phie, fsup, firup = step3(state, fm, code3, code5, pdens, oldsd, phie)
+    if state.veg_flagh != 1:
+        code2 = step2(state, fm, oldsd, code2)
+        code3, code5, pdens, phie, fsup, firup = step3(state, fm, code3, code5, pdens, oldsd, phie)
+    else:
+        # O dossel é resolvido antes do solo, e no Fortran via a emissão do solo do registro anterior. Aqui o registro é
+        # refeito com a do solo recém-resolvido até ela mudar menos de 0,2 K (1 W/m2); na prática, uma ou duas vezes.
+        entrada, solo = (code2, code3, code5, pdens, phie), (float(state.toptemp), float(state.ftemp))
+        for vez in range(4):
+            antes = _copia(state, fm)
+            code2 = step2(state, fm, oldsd, entrada[0], solo)
+            code3, code5, pdens, phie, fsup, firup = step3(state, fm, entrada[1], entrada[2], entrada[3], oldsd, entrada[4])
+            novo = (float(state.toptemp), float(state.ftemp))
+            falta = max(abs(a - b) for a, b in zip(novo, solo))
+            if vez == 3 or falta <= 0.2:
+                if not falta <= 0.2:          # também com NaN
+                    logging.getLogger("fasst").warning("dossel e solo sem fechar no registro %d: %.2f K entre as voltas", iw, falta)
+                break
+            solo = novo
+            for alvo, c in zip((state, fm), antes):
+                _restaura(alvo, c)
     step3a(state, fsup, firup)
     step4(state, nstr_flag)
     phie, oldsd, oldhi, code2, code4 = step5(state, fm, sprint, sdensi, phie, oldsd,

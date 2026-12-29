@@ -154,7 +154,7 @@ class CanopyLayer:
     thickness: Optional[float] = None       # idzveg
     reflectance: Optional[float] = None     # irho
     transmittance: Optional[float] = None   # itau
-    absorptivity: Optional[float] = None    # ialp
+    absorptivity: Optional[float] = None    # ialp; no effect: the layers absorb longwave with `emissivity`
     emissivity: Optional[float] = None      # ieps
 
 
@@ -163,7 +163,7 @@ class HighVegetation:
     """High vegetation (trees): `vegh_type`, `izh`, `isigfh` and the 3 layers."""
     veg_type: int = 0
     canopy_height_m: Optional[float] = None      # izh
-    density: Optional[float] = None              # isigfh (0-1, capped at 0.98)
+    density: Optional[float] = None              # isigfh (0-1, capped at 0.98; 999 = vegetation table); required
     layers: Sequence[CanopyLayer] = field(default_factory=list)
 
 
@@ -732,10 +732,12 @@ class FasstStep:
             state.vegh_type = 0
             state.veg_flagh = 0
 
+        if v.density is None and state.vegh_type != 0:
+            raise ValueError("HighVegetation: informe density (0 a 1, ou 999 para a fração da tabela de vegetação); "
+                             "sem ela o dossel ficava desligado sem aviso")
         if v.canopy_height_m is not None:
             state.izh = float(v.canopy_height_m)
-        if v.density is not None:
-            state.isigfh = float(v.density)
+        state.isigfh = float(v.density or 0.0)
         if state.isigfh > 0.98 and abs(_aint(state.isigfh - SPFLAG, 5)) > EPS:
             state.isigfh = 0.98
 
