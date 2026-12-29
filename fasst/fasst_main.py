@@ -804,7 +804,7 @@ def fasst_main(state: FasstState, fm: FasstMainState, nprint, sprint, frozen,
             novo = (float(state.toptemp), float(state.ftemp))
             falta = max(abs(a - b) for a, b in zip(novo, solo))
             if vez == 3 or falta <= 0.2:
-                if falta > 0.2:
+                if not falta <= 0.2:          # também com NaN
                     logging.getLogger("fasst").warning("dossel e solo sem fechar no registro %d: %.2f K entre as voltas", iw, falta)
                 break
             solo = novo

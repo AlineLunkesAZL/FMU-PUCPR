@@ -100,7 +100,7 @@ Sessenta e dois casos, cada um com alguns segundos a um minuto. A docstring do s
 58. a emissão do solo que o dossel vê é a do mesmo registro;
 59. com LAI abaixo de 0,05 o dossel some, com a fração da tabela ou a informada (CLM 4.0, seção 2.3);
 60. troca da folha do dossel na calmaria: 2 W/m²K sem vento, somados, e vento de no mínimo 2 m/s acima dele (TR-04-25, eqs. 60 e 61);
-61. a chuva e a neve que caem no dossel chegam ao solo, ficam na folha ou evaporam dela (TR-04-25, p. 29);
+61. a chuva e a neve que caem no dossel chegam ao solo, ficam na folha ou evaporam dela, também com chuva forte, chuva com neve, orvalho na folha cheia e folhas que caem molhadas (TR-04-25, p. 29 e eq. 27);
 62. com o dobro da fração do dossel dobra o que ele muda no sol, na onda longa, no vento e na umidade que chegam ao solo (TR-04-25, eqs. 1 e 11).
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o

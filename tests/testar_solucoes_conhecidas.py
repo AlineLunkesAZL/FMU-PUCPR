@@ -877,10 +877,11 @@ def _dossel_na_hora(tabela, registro_met, t_solo, camadas=None, altura=999.0, de
 def teste_onda_longa_dossel():
     """Lei de Kirchhoff e conservação. Céu, ar saturado e solo a 0 °C: as folhas ficam a 0 °C e o solo recebe σT⁴, com qualquer
     LAI. A camada quase sem folha (LAI 0,06) quase não emite: o solo recebe a onda longa do céu frio. E a folha absorve com a
-    emissividade dela: com ε = 0,8, de 0,8 a 1 vez o que absorve a folha negra."""
+    emissividade dela: uma camada com ε = 0,8 entre corpos negros absorve 0,8 do que absorve a folha negra."""
     import numpy as np
     import fasst.module_canopy as mc
     from fasst.constants import SIGMA as SB
+    from fasst.fasst_step import CanopyLayer
     corpo_negro = SB * TREF ** 4
     piores = []
     for lai in (0.06, 1.0, 6.0):
@@ -894,10 +895,17 @@ def teste_onda_longa_dossel():
     _, L = mc.scalc_2a(1, mc.MAX_THETAR, mc.N_THETAR, mc.N_THETAK, np.array([0, 6]), lai1, np.zeros(2), np.ones(2))
     absorve = [float(mc.onda_longa(L[:4, :4], np.array([0.0, e]))[2, 1]) for e in (0.8, 1.0)]
     razao = absorve[0] / absorve[1]
-    ok = (all(dt <= 0.05 and abs(q) <= 1.0 for _, dt, q in piores) and 0.0 <= sobra <= 0.1 * contraste and 0.8 <= razao <= 0.95)
+    ol0, usada = mc.onda_longa, []                            # e é a emissividade informada que o modelo usa
+    mc.onda_longa = lambda L, e: (usada.extend(float(v) for v in e[1:4]), ol0(L, e))[1]
+    try:
+        _dossel_na_hora({}, forcante(0, 0.0), 0.0, camadas=[CanopyLayer(emissivity=0.8) for _ in range(3)])
+    finally:
+        mc.onda_longa = ol0
+    ok = (all(dt <= 0.05 and abs(q) <= 1.0 for _, dt, q in piores) and 0.0 <= sobra <= 0.1 * contraste and abs(razao - 0.8) <= 1e-6
+          and all(abs(e - 0.8) <= 1e-9 for e in usada[:3]) and len(usada) >= 3)
     return ok, ("tudo a 0 °C: " + "; ".join(f"LAI {lai:g}: folha a até {dt:.2f} K e solo com {q:+.1f} W/m²" for lai, dt, q in piores)
                 + f" (limites 0,05 K e 1 W/m²); LAI 0,06 sob céu frio: o solo recebe {sobra:+.1f} W/m² além do céu "
-                f"(limite {0.1 * contraste:.0f}, 10 % do que daria um dossel opaco); absorção com ε = 0,8 / folha negra {razao:.2f} (0,8 a 0,95)")
+                f"(limite {0.1 * contraste:.0f}, 10 % do que daria um dossel opaco); absorção com ε = 0,8 / folha negra {razao:.6f} (exato: 0,8); emissividade usada pelo modelo {usada[0]:g} (informada: 0,8)")
 
 
 def teste_fracao_do_dossel():
@@ -1052,9 +1060,9 @@ def teste_troca_do_dossel_na_calmaria():
         f"{100 * dif:.0f} % de diferença (limite 1 %)")
 
 
-def _agua_do_dossel(densidade, dt, horas, ta, tipo, altura=999.0, neve_m=0.0):
-    """Precipitação de 2 mm/h sobre a alta: (precipitação, o que chega ao solo, variação da lâmina, evaporação da lâmina), em mm.
-    tipo: 2 chuva, 3 neve; na segunda metade, sem precipitação e a +2 °C."""
+def _agua_do_dossel(densidade, dt, horas, ta, tipo, altura=999.0, neve_m=0.0, mm_h=2.0, junto=0.0, some=False, depois=None):
+    """Precipitação de `mm_h` (mais `junto` de neve) sobre a alta: (precipitação, o que chega ao solo, variação da lâmina, evaporação da lâmina), em mm.
+    tipo: 2 chuva, 3 neve; na segunda metade, sem precipitação e a +2 °C (ou como em `depois`), e sem folhas se `some`."""
     from fasst.fasst_step import HighVegetation
     p = parametros("B")
     p.low_veg = LowVegetation(0)
@@ -1066,6 +1074,8 @@ def _agua_do_dossel(densidade, dt, horas, ta, tipo, altura=999.0, neve_m=0.0):
     def cm(state, *a):
         d, antes = state.dmet1[state.iw], sum(float(v) for v in state.storcl[1:4]) + sum(float(v) for v in state.storcs[1:4])
         entra = float(d[6]) + float(d[7])
+        if some and state.iw - state.istart >= n // 2:
+            state.veg_prp[state.vegh_type, 5:7] = 1e-3
         cm0(state, *a)
         depois = sum(float(v) for v in state.storcl[1:4]) + sum(float(v) for v in state.storcs[1:4])
         evapora = (-float(state.cevap[state.iw]) / 1000.0 - float(state.etrh)) * dt * 3600.0
@@ -1075,8 +1085,9 @@ def _agua_do_dossel(densidade, dt, horas, ta, tipo, altura=999.0, neve_m=0.0):
 
     def tempo(k):
         chove = k < n // 2
-        f = forcante(0, ta if chove else 2.0, rh=95.0)
-        f.update({"PREC": 2.0 * dt, "PT": float(tipo)} if chove else {})
+        f = forcante(0, ta, rh=95.0) if chove else forcante(0, **{"ta": 2.0, "rh": 95.0, **(depois or {})})
+        f.update({"PREC": mm_h * dt, "PT": float(tipo)} if chove else {})
+        f.update({"PREC2": junto * dt, "PT2": 3.0} if chove and junto else {})
         return f
 
     fm.canopy_met = cm
@@ -1104,13 +1115,19 @@ def teste_ponderacao_do_dossel():
 
 def teste_agua_do_dossel():
     """TR-04-25, p. 29: a chuva da camada de baixo é a de cima menos a interceptada mais a que goteja. O que cai no dossel chega ao
-    solo, fica na folha ou evapora dela; e com fração 0,1 pelo menos 90 % passa por fora."""
+    solo, fica na folha ou evapora dela; e com fração 0,1 pelo menos 90 % passa por fora. A folha não guarda mais que a capacidade (eq. 27), o
+    orvalho na folha cheia goteja, e a água das folhas que caem vai ao solo."""
     casos = (("chuva", (999.0, 1.0, 8, 15.0, 2)), ("fração 0,1", (0.1, 1.0, 8, 15.0, 2)), ("registro de 15 min", (0.1, 0.25, 2, 15.0, 2)),
-             ("neve e degelo", (999.0, 1.0, 6, -3.0, 3)), ("dossel enterrado", (999.0, 1.0, 2, -3.0, 3, 0.5, 0.6)))
+             ("neve e degelo", (999.0, 1.0, 6, -3.0, 3)), ("dossel enterrado", (999.0, 1.0, 2, -3.0, 3, 0.5, 0.6)),
+             ("chuva forte e orvalho", (999.0, 1.0, 6, 15.0, 2, 999.0, 0.0, 30.0, 0.0, False, dict(ta=15.0, rh=100.0, eps_ceu=0.6))),
+             ("chuva com neve", (999.0, 1.0, 4, 1.0, 2, 999.0, 0.0, 2.0, 2.0)),
+             ("folhas que caem molhadas", (999.0, 1.0, 4, 15.0, 2, 999.0, 0.0, 2.0, 0.0, True)))
     saida = [(nome, *_agua_do_dossel(*c)) for nome, c in casos]
-    ok = all(abs(p - s - g - e) <= 0.01 * p for _, p, s, g, e in saida) and all(saida[i][2] >= 0.9 * saida[i][1] for i in (1, 2))
+    cheia = 0.25 * (6.0 + 3 * 2.0)                         # mm: dmax·(LAI + SAI) das três camadas (eq. 27, tipo 3), a folha cheia
+    ok = (all(abs(p - s - g - e) <= 0.02 for _, p, s, g, e in saida) and all(saida[i][2] >= 0.9 * saida[i][1] for i in (1, 2))
+          and 0.9 * cheia <= saida[5][3] <= cheia and saida[7][3] == 0.0 and saida[5][4] < -0.1)
     return ok, "; ".join(f"{nome}: {p:.2f} mm = solo {s:.2f} + folha {g:.2f} + evaporação {e:.2f}, falta {p - s - g - e:+.2f}"
-                         for nome, p, s, g, e in saida) + " (limite 1 %)"
+                         for nome, p, s, g, e in saida) + f" (limite 0,02 mm; folha cheia {cheia:.1f} mm)"
 
 
 def teste_newton_do_dossel():
