@@ -575,6 +575,23 @@ def initprofile(
         nnodes = nnodesi
 
     # =================================================================
+    # A face entre dois nos, e nao um no, cai em cada interface entre camadas. O Fortran punha o no na interface e o dava inteiro a
+    # camada de cima: metade do volume dele ficava na de baixo (teste 65). As faces ficam no meio entre os nos (HYDRUS-1D, manual 4.17,
+    # eq. 7.1), e cada no tem um material so (secao 10.2): o no da interface vira dois, a mesma distancia dela. Um terco do menor vao
+    # vizinho deixa os tres espacamentos iguais ali, e a ordem se mantem mesmo numa camada fina, com interface dos dois lados.
+    # =================================================================
+    prof = [float(z) for z in state.nz[1:nnodes + 1]]
+    nos = list(prof)
+    for z in nz2[1:state.nlayers]:                                    # o fundo da ultima camada nao e interface
+        k = min(range(nnodes), key=lambda j: abs(prof[j] - z))
+        if 0 < k < nnodes - 1 and prof[k] in nos:
+            d = 2.0 * _anint(min(prof[k] - prof[k - 1], prof[k + 1] - prof[k]) / 6.0, 5)   # par: delzs guarda 5 casas
+            nos.remove(prof[k])
+            nos += [prof[k] - d, prof[k] + d]
+    nnodes = len(nos)
+    state.nz[1:nnodes + 1] = sorted(nos)
+
+    # =================================================================
     # adjust number of nodes for presence of snow and/or low veg
     # (initprofile.F90, linhas 572-640; inclui ntot/totthick/test_thick)
     # =================================================================

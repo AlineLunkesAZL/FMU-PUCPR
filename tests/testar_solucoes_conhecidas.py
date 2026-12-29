@@ -1422,6 +1422,34 @@ def teste_camadas_em_serie():
         f"condutividade entre as camadas / em série: areia sobre argila {razoes[0]:.3f}, sobre concreto {razoes[1]:.3f} (limite 1 ± 0,01)")
 
 
+def teste_volume_das_camadas():
+    """Os volumes dos nós de cada camada (delzt, o que o soil_tmp recebe) somam a espessura dela: a face entre os nós vizinhos cai na
+    interface. Com o nó na interface, o volume dele invadia a camada de baixo, e 15 cm de areia (SP) sobre concreto valiam 19,5 cm."""
+    ok, pior = True, (0.0, "")
+    for camadas in ([(6, 0.05), (20, 1.95)], [(6, 0.10), (20, 1.90)], [(6, 0.15), (20, 1.85)], [(6, 0.30), (12, 1.70)],
+                    [(6, 0.10), (8, 0.05), (20, 1.85)], [(6, 0.10), (8, 0.01), (20, 1.89)]):
+        for caso in "AB":
+            visto = {}
+
+            def sonda(st, *a, **k):
+                visto["delzt"] = [float(x) for x in a[13]]
+                raise StopIteration                                    # a malha não muda depois: basta a primeira chamada
+
+            p = parametros(caso)
+            p.layers = [SoilLayer(*c) for c in camadas]
+            m = FasstStep(p, forcante(0, 15.0))
+            with trocar(soil_tmp=sonda), contextlib.suppress(StopIteration):
+                m.step(None)
+            st = m.state
+            for tipo, espessura in camadas:
+                soma = sum(visto["delzt"][i] for i in range(1, st.nnodes + 1) if st.ntype[i] == tipo)
+                erro = abs(soma - espessura)
+                ok = ok and erro <= 1e-6
+                if erro >= pior[0]:
+                    pior = (erro, f"caso {caso}, camada de {espessura:.2f} m (tipo {tipo}): volumes {soma:.4f} m")
+    return ok, f"pior: {pior[1]} (limite 1e-6 m)"
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
@@ -1469,7 +1497,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("45 energia da sublimação", teste_energia_da_sublimacao, True),
           ("46 degelo no solo cheio", teste_degelo_no_solo_cheio, True),
           ("47 chuva abaixo da condutividade saturada", teste_chuva_abaixo_de_ks, True),
-          ("48 camadas em série", teste_camadas_em_serie, True)]
+          ("48 camadas em série", teste_camadas_em_serie, True),
+          ("65 volume das camadas", teste_volume_das_camadas, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
