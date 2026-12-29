@@ -576,7 +576,7 @@ def initprofile(
 
     # =================================================================
     # A face entre dois nos, e nao um no, cai em cada interface entre camadas. O Fortran punha o no na interface e o dava inteiro a
-    # camada de cima: metade do volume dele ficava na de baixo (teste 65). As faces ficam no meio entre os nos (HYDRUS-1D, manual 4.17,
+    # camada de cima: metade do volume dele ficava na de baixo (teste 67). As faces ficam no meio entre os nos (HYDRUS-1D, manual 4.17,
     # secao 7.1), e cada no tem um material so (secao 10.2): o no da interface vira dois, a mesma distancia dela. Um terco do menor vao
     # vizinho deixa os tres espacamentos iguais ali, e a ordem se mantem mesmo numa camada fina, com interface dos dois lados.
     # =================================================================

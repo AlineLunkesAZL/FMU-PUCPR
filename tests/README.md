@@ -42,7 +42,7 @@ Com o sinal antigo do calor latente (no código do PR #15), o teste falha: 23/09
 
 ## `testar_solucoes_conhecidas.py`: soluções conhecidas
 
-Cinquenta casos, cada um com alguns segundos a meio minuto. A docstring do script (casos 1 a 21) e a de cada função (22 a 48, 65 e 66) descrevem o caso e seu limite:
+Cinquenta casos, cada um com alguns segundos a meio minuto. A docstring do script (casos 1 a 21) e a de cada função (22 a 48, 66 e 67) descrevem o caso e seu limite:
 1. degrau de fluxo num meio semi-infinito (erfc);
 2. estado estacionário linear;
 3. avanço da frente de congelamento (Stefan);
@@ -88,8 +88,8 @@ Cinquenta casos, cada um com alguns segundos a meio minuto. A docstring do scrip
 46. o degelo sobre o solo cheio empoça ou escorre, sem passar da porosidade;
 47. a chuva mais fraca que a condutividade saturada infiltra toda, mesmo com o solo seco embaixo;
 48. entre duas camadas saturadas passa a condutividade em série, e sobre concreto não passa quase nada;
-65. os volumes dos nós de cada camada somam a espessura dela: a face, e não um nó, cai na interface (49 a 64 são dos PRs 23 e 24);
-66. a camada cheia guarda espessura × porosidade de água: os nós de cima e de fundo da coluna têm meio volume também no balanço da água.
+66. a camada cheia guarda espessura × porosidade de água: os nós de cima e de fundo da coluna têm meio volume também no balanço da água (os números 49 a 65 são dos PRs 23 e 24);
+67. os volumes dos nós de cada camada somam a espessura dela: a face, e não um nó, cai na interface.
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
 fluxo do fundo, para isolar a condução. Os casos 6, 13, 15 a 18 e 20 são FALHAS

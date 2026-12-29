@@ -1520,8 +1520,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("46 degelo no solo cheio", teste_degelo_no_solo_cheio, True),
           ("47 chuva abaixo da condutividade saturada", teste_chuva_abaixo_de_ks, True),
           ("48 camadas em série", teste_camadas_em_serie, True),
-          ("65 volume das camadas", teste_volume_das_camadas, True),
-          ("66 água que a camada guarda", teste_agua_que_a_camada_guarda, True)]
+          ("66 água que a camada guarda", teste_agua_que_a_camada_guarda, True),
+          ("67 volume das camadas", teste_volume_das_camadas, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
