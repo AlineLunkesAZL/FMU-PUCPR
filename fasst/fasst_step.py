@@ -154,7 +154,7 @@ class CanopyLayer:
     thickness: Optional[float] = None       # idzveg
     reflectance: Optional[float] = None     # irho
     transmittance: Optional[float] = None   # itau
-    absorptivity: Optional[float] = None    # ialp
+    absorptivity: Optional[float] = None    # ialp; no effect: the layers absorb longwave with `emissivity`
     emissivity: Optional[float] = None      # ieps
 
 

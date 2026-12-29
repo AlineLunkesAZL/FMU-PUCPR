@@ -176,6 +176,7 @@ Pontos de atencao (comportamento do original preservado)
 """
 
 import copy
+import logging
 import math
 from dataclasses import dataclass, field, is_dataclass
 
@@ -801,7 +802,10 @@ def fasst_main(state: FasstState, fm: FasstMainState, nprint, sprint, frozen,
             code2 = step2(state, fm, oldsd, entrada[0], solo)
             code3, code5, pdens, phie, fsup, firup = step3(state, fm, entrada[1], entrada[2], entrada[3], oldsd, entrada[4])
             novo = (float(state.toptemp), float(state.ftemp))
-            if vez == 3 or max(abs(a - b) for a, b in zip(novo, solo)) <= 0.2:
+            falta = max(abs(a - b) for a, b in zip(novo, solo))
+            if vez == 3 or falta <= 0.2:
+                if falta > 0.2:
+                    logging.getLogger("fasst").warning("dossel e solo sem fechar no registro %d: %.2f K entre as voltas", iw, falta)
                 break
             solo = novo
             for alvo, c in zip((state, fm), antes):

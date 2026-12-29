@@ -73,8 +73,9 @@ Fortran (`avect(0:4, nclayers)`) e em `fasst/state.py`
 (`avect: ... np.zeros((5, NCLAYERS))`, sem a folga que as outras arrays
 1-based recebem).
 
-Todas as 22 funções mantêm o nome Fortran original e correspondência 1:1
-com a sub-rotina fonte.
+As funções traduzidas mantêm o nome Fortran original e correspondência 1:1
+com a sub-rotina fonte; `fmatrix_ol`, `onda_longa`, `feixe_direto` e
+`precipitacao` não existem no Fortran.
 
 Três bugs do Fortran original, preservados de propósito
 ----------------------------------------------------------
@@ -133,7 +134,7 @@ _log = logging.getLogger("fasst")
 MAX_THETAR = 30   # parameter local de canopy_met
 N_THETAR = 9
 N_THETAK = 9
-MAX_ITER = 50     # 10 no Fortran: com calor e sem vento a cauda é lenta, e a solução era trocada pela temperatura do ar
+MAX_ITER = 50     # 10 no Fortran; partindo de 40 K da solução são até 12, e no limite a solução é trocada pela temperatura do ar
 TOL = 1e-2
 
 
@@ -833,7 +834,8 @@ def onda_longa(Lij, epsc):
 
     A folha absorve com a emissividade dela (TR-04-25, p. 23; CLM 4.0, NCAR/TN-478, seção 4.2) e reflete o resto, que
     segue trocando entre as camadas, como a série de reflexões da rasteira (TR-04-25, eqs. 4 a 6). O Fortran usava na
-    absorção o coeficiente de onda curta `alp` (0,04 a 0,26; TR-04-25, p. 30).
+    absorção `alp` (0,04 a 0,26), que o TR-04-25 chama de onda curta na p. 30 e de onda longa, relativa ao topo do
+    dossel, na p. 22; a p. 23 iguala a absortividade à emissividade, e é o que está aqui.
     """
     n = len(Lij) - 1                                     # índice do solo
     L = Lij[1:, 1:]
@@ -1813,14 +1815,15 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
     laim = _anint(laim, 20)
 
     # sigfh: Ramirez e Senarath (2000), J. Climate, 13(22), p.4050-
-    # TR-04-25, eq. 2: entre o mínimo (coluna 3) e o máximo (coluna 2). O Fortran trocava as duas travas e dava sempre o mínimo.
+    # TR-04-25, eq. 2: entre o mínimo (coluna 3) e o máximo (coluna 2), que vale acima de 298 K. O Fortran trocava as duas travas e dava sempre o mínimo.
     cmax, cmin = state.veg_prp[state.vegh_type, 2], state.veg_prp[state.vegh_type, 3]
-    sigfh = max(cmin, min(cmax, cmax - (1.0 - ftg) * (cmax - cmin))) * 1e-2
+    sigfh = (cmax if state.stt[state.refn] > 298.0 else max(cmin, min(cmax, cmax - (1.0 - ftg) * (cmax - cmin)))) * 1e-2
     if season == state.iseason and abs(state.isigfh - SPFLAG) > EPS:
         sigfh = state.isigfh
     if abs(state.isigfh - SPFLAG) > EPS and (sigfh > state.isigfh and state.iseason >= season):
         sigfh = state.isigfh
-    if laim < 0.05:         # a fração não depende do LAI: sem folhas, o solo é nu (CLM 4.0, NCAR/TN-478, seção 2.3)
+    if laim < 0.05:         # a fração não depende do LAI: sem folhas, o solo é nu (CLM 4.0, NCAR/TN-478, seção 2.3, que zera a área
+        # de folhas abaixo desse valor; os caules aqui não trocam nada)
         sigfh = 0.0
     sigfh = _anint(sigfh, 20)
     state.sigfh = sigfh
@@ -1983,7 +1986,7 @@ def canopy_met(state: FasstState, canopy: CanopySavedState, alb: AlbedoEmisState
 
     # usa efeitos calculados do dossel p/ estimar temp. do ar, solar, IR, vento
     # O dossel cobre a fração sigma_c do solo; o resto recebe o tempo sem dossel (a mesma ponderação da rasteira, TR-04-25,
-    # eqs. 1 e 11; BATS 1e, NCAR/TN-387, eq. 48). O Fortran punha o solo inteiro debaixo do dossel. A rasteira continua sob
+    # eqs. 1 e 11). A chuva já vem ponderada: só a interceptada depende da fração. O Fortran punha o solo inteiro sob ele. A rasteira continua sob
     # o dossel (TR-04-25, seção 3) e no aberto.
     aberto = 1.0 - state.sigfh
     aground = aberto + state.sigfh * aground
