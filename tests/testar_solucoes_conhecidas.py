@@ -1242,6 +1242,7 @@ def teste_raizes_nao_esfriam_o_solo():
 
     def soil_moisture(st, sm_old, *a):
         for i in range(1, st.nnodes + 1):
+            st.sinkr[i] = TAXA * st.deltat_fasst  # o fim do subpasso fecha a umidade por ele
             st.sink[i] = TAXA * st.delzs[i]
             st.soil_moist[i] = sm_old[i] - TAXA * st.deltat_fasst
         return 0.0, 0.0, 0.0, 0.0, 0.0
