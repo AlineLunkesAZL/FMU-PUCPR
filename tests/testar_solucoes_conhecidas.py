@@ -624,7 +624,8 @@ def teste_evaporacao_remove_agua():
 def _solo_nu_sintetico(horas, temperaturas, ar, chuva, camadas=None, caso="A", umidade=0.4, **clima):
     """Solo nu a 40 % da saturação (`umidade`), com ar(k) em °C e chuva(k) em mm/h. Por hora: latente acumulado do solo (mm, evaporar < 0), erro
     do balanço da água (coluna + poça + escoamento − chuva − latente − fundo, mm) e gelo no nó de cima. Conta desde a hora 1.
-    `camadas` troca o solo e `clima` (ws, rh, sol), a forçante. Com caso="B" há grama, e o erro da água inclui o que evapora da folha, que não é contado. O modelo devolvido traz em `t_max` a maior temperatura do solo no fim de cada hora (°C)."""
+    `camadas` troca o solo e `clima` (ws, rh, sol), a forçante. Com caso="B" há grama, e o erro da água inclui o que evapora da folha, que não é contado. O modelo devolvido traz em `t_max` a maior temperatura do solo no fim de cada hora (°C) e em
+    `topo` a água do nó de cima, com o gelo, em relação à umidade residual."""
     p = parametros(caso)
     p.layers = camadas or p.layers
     p.initial_temperatures = temperaturas
@@ -637,7 +638,7 @@ def _solo_nu_sintetico(horas, temperaturas, ar, chuva, camadas=None, caso="A", u
         return r
 
     m = FasstStep(p, reg(0))
-    m.t_max = []
+    m.t_max, m.topo = [], []
     st, S, sub = m.state, {}, [0]
     se, fp = npm.surfenergy, fm.flow_param
 
@@ -673,6 +674,7 @@ def _solo_nu_sintetico(horas, temperaturas, ar, chuva, camadas=None, caso="A", u
                 entra += chuva(k) + sum(v for (c, _), v in S.items() if c == "fundo")
             saida.append((lat, agua() - antes - entra - lat, float(st.ice[st.nnodes])))
             m.t_max.append(max(float(st.stt[i]) for i in range(1, st.nnodes + 1)) - TREF)
+            m.topo.append(float((st.soil_moist[st.nnodes] + st.ice[st.nnodes] * RHO_GELO / 999.8) / st.nsoilp[st.nnodes, 15]))
     finally:
         npm.surfenergy, fm.flow_param = se, fp
     return saida, m
@@ -1496,11 +1498,10 @@ def teste_evaporacao_no_residual():
     (HYDRUS-1D 4.17, eqs. 2.72 e 2.73; CLM5, eqs. 5.142 e 5.143), e ele não cede vapor ao nó de baixo."""
     h, m = _solo_nu_sintetico(12, [(0.0, 33.0), (2.0, 33.0)], lambda k: 33.0, lambda k: 0.0, [SoilLayer(6, 0.15), SoilLayer(20, 0.3)],
                               umidade=0.045, ws=6.0, rh=15.0, sol=900.0)
-    st, erro, nc = m.state, max((x[1] for x in h), key=abs), len(m.fm.profile.nao_convergidos)
-    seco = float(st.soil_moist[st.nnodes] / st.nsoilp[st.nnodes, 15])
-    ok = abs(erro) <= 0.002 and seco <= 1.05
-    return ok, (f"maior erro da água {erro:+.4f} mm (limite 0,002) para {-h[-1][0]:.3f} mm evaporados; nó de cima a {seco:.3f} do residual "
-                f"(tem de chegar a ele); {nc} subpassos sem convergir")
+    erro, nc, seco = max((x[1] for x in h), key=abs), len(m.fm.profile.nao_convergidos), min(m.topo)
+    ok = abs(erro) <= 0.002 and 0.99 <= seco <= 1.05
+    return ok, (f"maior erro da água {erro:+.4f} mm (limite 0,002) para {-h[-1][0]:.3f} mm evaporados; nó de cima desce a {seco:.3f} do residual "
+                f"(0,99 a 1,05); {nc} subpassos sem convergir")
 
 
 def teste_sublimacao_no_residual():
@@ -1510,14 +1511,14 @@ def teste_sublimacao_no_residual():
                               [SoilLayer(6, 0.5)], umidade=0.10, ws=6.0, rh=40.0)
     st, erro = m.state, max((x[1] for x in h), key=abs)
     n = st.nnodes
-    total = float(st.soil_moist[n] + st.ice[n] * RHO_GELO / 999.8) / float(st.nsoilp[n, 15])
+    total = min(m.topo)
     # degelo no meio do subpasso: sobra menos gelo do que evapora, e o resto sai do líquido
     st.stt[n], st.ice[n], st.soil_moist[n] = TREF, 1e-5, 0.05
     npm._evaporar_do_gelo(st, -1e-7, 0.5 * float(st.delzs[n]))
     saiu = (0.05 - float(st.soil_moist[n]) + (1e-5 - float(st.ice[n])) * RHO_GELO / 999.8) * float(st.delzs[n]) / st.deltat_fasst / 1e-7
-    ok = abs(erro) <= 0.01 and 0.99 <= total <= 1.5 and abs(saiu - 1.0) <= 0.001
-    return ok, (f"maior erro da água {erro:+.4f} mm (limite 0,01) para {-h[-1][0]:.3f} mm evaporados; gelo e líquido do nó de cima a "
-                f"{total:.3f} do residual (0,99 a 1,5); com pouco gelo no degelo, sai {saiu:.4f} do que evapora (1 ± 0,001)")
+    ok = abs(erro) <= 0.01 and 0.99 <= total <= 1.05 and abs(saiu - 1.0) <= 0.001
+    return ok, (f"maior erro da água {erro:+.4f} mm (limite 0,01) para {-h[-1][0]:.3f} mm evaporados; gelo e líquido do nó de cima descem a "
+                f"{total:.3f} do residual (0,99 a 1,05); com pouco gelo no degelo, sai {saiu:.4f} do que evapora (1 ± 0,001)")
 
 
 def teste_energia_no_residual():
