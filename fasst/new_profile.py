@@ -456,7 +456,7 @@ from .constants import (
     SPFLAG,
     TREF,
 )
-from .functions import Phase, dense, head, maxinfiltrate, soilhumid, vap_press
+from .functions import Phase, dense, head, maxinfiltrate, soilhumid, spheats, vap_press
 from .indices import DerivedMet as D
 from .indices import MetCol
 from .module_lowveg import interceptar
@@ -667,6 +667,56 @@ def _infiltrar(state: FasstState, save: NewProfileState, chega: float, plimit: f
     save.escoamento += max(0.0, poca - plimit)
     state.hpond = _round20(min(poca, plimit))
     return q
+
+
+def _limitar_fluxos(
+    state: FasstState, sm_old: np.ndarray, iceo: np.ndarray, vino: np.ndarray, sinkro: np.ndarray, qbot: float
+) -> float:
+    """Nó de solo cheio não recebe mais água do que cabe nele. Devolve o que sobra no topo (m/s).
+
+    No solo saturado a água e a matriz não comprimem: a pressão sobe até o fluxo que entra igualar o que sai. O modelo não
+    tem carga positiva (`head` para em 0), e a gravidade seguia empurrando água para o nó cheio; `soil_moisture` a cortava
+    na porosidade e ela sumia. Aqui o fluxo das faces é reduzido ao que cabe, com o calor dessa água:
+      1. do topo ao fundo, o que sobe para um nó cheio fica no nó de baixo;
+      2. do fundo ao topo, o que ainda sobra vai para o nó de cima e, no último, volta à poça (a regra do CLM 4.0,
+         NCAR/TN-478, seção 7.5, para o excesso de cada camada).
+    A vaga desconta a metade do fluxo anterior que ainda vai entrar (Crank-Nicolson), como em `_infiltrar`.
+    """
+    n, dt = state.nnodes, state.deltat_fasst
+    solo = [False] + [state.ntype[i] <= 25 for i in range(1, n + 1)]     # 26 é água; 27, ar
+    rc = [0.0] + [spheats(state.stt[i], Phase.WATER) * dense(state.stt[i], 0.0, Phase.WATER) for i in range(1, n + 1)]
+
+    def sobra(i: int) -> float:
+        # o gelo é o do começo do subpasso, como sm_old: no fim, `_mudar_fase` já passou parte de um para o outro
+        cabe = max(0.0, float(state.nsoilp[i, 24] - sm_old[i] - iceo[i])) * state.delzs[i] / dt
+        entra = -state.vin[i] - state.sinkr[i] * state.delzs[i] / dt
+        por_entrar = 0.5 * (-vino[i] - sinkro[i] * state.delzs[i] / dt)
+        return _round20(float(entra + por_entrar - cabe)) if solo[i] else 0.0
+
+    def muda_face(i: int, dq: float) -> None:
+        """Soma dq (m/s, para cima) ao fluxo da face entre i e i + 1, que deixa de depender das cargas."""
+        calor = 0.5 * (rc[i] + rc[i + 1]) * dq
+        state.vin[i] += dq
+        state.flowu[i] += calor
+        state.vin[i + 1] -= dq
+        state.flowl[i + 1] += calor
+        state.khu[i] = state.khl[i + 1] = 0.0
+
+    face = [qbot]                                                        # fluxo da face de cima de cada nó, para cima
+    for i in range(1, n):
+        face.append(face[-1] + float(state.vin[i]))
+    for i in range(n, 1, -1):
+        corta = min(sobra(i), face[i - 1])
+        if corta > 0.0 and solo[i - 1]:
+            muda_face(i - 1, -corta)
+    for i in range(1, n):
+        dq = sobra(i)
+        if dq > 0.0 and solo[i + 1]:
+            muda_face(i, dq)
+    volta = max(0.0, sobra(n))
+    state.vin[n] += volta
+    state.flowu[n] += rc[n] * volta
+    return volta
 
 
 def new_profile(
@@ -1809,6 +1859,9 @@ def new_profile(
             save.x1[3] = state.sigfl
             save.x1[4] = mixrg
 
+            if infiltra:
+                _limitar_fluxos(state, sm_old, iceo, vino, sinkro, qbot)
+
             if errorm > _ALLOWERRORM:
                 rhs_errorm, errorm, smerror, sert1 = soil_moisture_fn(
                     state, sm_old, wvco, iceo, sourceo, sinkro, vino, told,
@@ -2084,6 +2137,19 @@ def new_profile(
 
         if infiltra and tem_gelo:          # antes de guardar o estado: o próximo subpasso parte já sem esse gelo
             _evaporar_do_gelo(state, evaprate, delzt[nnodes])
+
+        if infiltra:
+            volta = _limitar_fluxos(state, sm_old, iceo, vino, sinkro, qbot)
+            save.qtop -= volta
+            qtop -= volta
+            state.hpond = _round20(state.hpond + volta * state.deltat_fasst)
+            # A umidade sai do balanço do subpasso, como no nó com gelo: o que o Newton deixou de diferença sumiria.
+            for i in range(1, nnodes + 1):
+                if state.ntype[i] <= 25 and state.ice[i] <= EPS and iceo[i] <= EPS:
+                    sm = (sm_old[i] - 0.5 * (state.vin[i] + vino[i]) * state.deltat_fasst / state.delzs[i]
+                          - 0.5 * (state.sinkr[i] + sinkro[i]))
+                    state.soil_moist[i] = min(max(sm, state.nsoilp[i, 15]), state.nsoilp[i, 24])
+                    state.phead[i] = head(state, i, state.soil_moist[i])
 
         for i in range(1, ntot + 1):
             y[1, i] = state.stt[i]

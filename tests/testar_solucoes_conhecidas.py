@@ -619,12 +619,14 @@ def teste_evaporacao_remove_agua():
                 f"{m.pior_subpasso:.1e} mm (limite 1e-5)")
 
 
-def _solo_nu_sintetico(horas, temperaturas, ar, chuva):
-    """Solo nu a 40 % da saturação, com ar(k) em °C e chuva(k) em mm/h. Por hora: latente acumulado do solo (mm, evaporar < 0), erro
-    do balanço da água (coluna + poça + escoamento − chuva − latente − fundo, mm) e gelo no nó de cima. Conta desde a hora 1."""
-    p = parametros("A")
+def _solo_nu_sintetico(horas, temperaturas, ar, chuva, camadas=None, caso="A", umidade=0.4):
+    """Solo nu a 40 % da saturação (`umidade`), com ar(k) em °C e chuva(k) em mm/h. Por hora: latente acumulado do solo (mm, evaporar < 0), erro
+    do balanço da água (coluna + poça + escoamento − chuva − latente − fundo, mm) e gelo no nó de cima. Conta desde a hora 1.
+    `camadas` troca o solo. Com caso="B" há grama, e o erro da água inclui o que evapora da folha, que não é contado. O modelo devolvido traz em `t_max` a maior temperatura do solo no fim de cada hora (°C)."""
+    p = parametros(caso)
+    p.layers = camadas or p.layers
     p.initial_temperatures = temperaturas
-    p.initial_moistures = [(0.0, 0.4), (2.0, 0.4)]
+    p.initial_moistures = [(0.0, umidade), (2.0, umidade)]
 
     def reg(k):
         r = forcante(k, ar(k))
@@ -633,6 +635,7 @@ def _solo_nu_sintetico(horas, temperaturas, ar, chuva):
         return r
 
     m = FasstStep(p, reg(0))
+    m.t_max = []
     st, S, sub = m.state, {}, [0]
     se, fp = npm.surfenergy, fm.flow_param
 
@@ -667,6 +670,7 @@ def _solo_nu_sintetico(horas, temperaturas, ar, chuva):
                 lat += sum(v for (c, _), v in S.items() if c == "latente")
                 entra += chuva(k) + sum(v for (c, _), v in S.items() if c == "fundo")
             saida.append((lat, agua() - antes - entra - lat, float(st.ice[st.nnodes])))
+            m.t_max.append(max(float(st.stt[i]) for i in range(1, st.nnodes + 1)) - TREF)
     finally:
         npm.surfenergy, fm.flow_param = se, fp
     return saida, m
@@ -1238,6 +1242,7 @@ def teste_raizes_nao_esfriam_o_solo():
 
     def soil_moisture(st, sm_old, *a):
         for i in range(1, st.nnodes + 1):
+            st.sinkr[i] = TAXA * st.deltat_fasst  # o fim do subpasso fecha a umidade por ele
             st.sink[i] = TAXA * st.delzs[i]
             st.soil_moist[i] = sm_old[i] - TAXA * st.deltat_fasst
         return 0.0, 0.0, 0.0, 0.0, 0.0
@@ -1422,6 +1427,61 @@ def teste_camadas_em_serie():
         f"condutividade entre as camadas / em série: areia sobre argila {razoes[0]:.3f}, sobre concreto {razoes[1]:.3f} (limite 1 ± 0,01)")
 
 
+def teste_substrato_cheio_sobre_laje():
+    """15 cm de areia (SP) sobre 30 cm de concreto, com 54 mm de chuva em 6 h: o substrato enche de baixo para cima e o que não cabe
+    empoça ou escorre, sem sumir. O nó cheio não recebe mais água, nem o calor dela: tudo começa a 15 °C, com ar a 15 °C, céu mais
+    frio e sem sol, então nada passa de 15 °C (princípio do máximo), nem com grama."""
+    h, m = _solo_nu_sintetico(12, [(0.0, 15.0), (2.0, 15.0)], lambda k: 15.0, lambda k: 9.0 if 2 <= k < 8 else 0.0,
+                              [SoilLayer(6, 0.15), SoilLayer(20, 0.3)])
+    grama = _solo_nu_sintetico(12, [(0.0, 15.0), (2.0, 15.0)], lambda k: 15.0, lambda k: 9.0 if 2 <= k < 8 else 0.0,
+                               [SoilLayer(6, 0.15), SoilLayer(20, 0.3)], "B")[1]
+    st = m.state
+    erro, nc = max((x[1] for x in h), key=abs), len(m.fm.profile.nao_convergidos)
+    fundo = next(i for i in range(1, st.nnodes + 1) if st.ntype[i] == 6)
+    cheio, sobra = float(st.soil_moist[fundo] / st.nsoilp[fundo][24]), (m.fm.profile.escoamento + float(st.hpond)) * 1e3
+    ok = abs(erro) <= 0.1 and max(m.t_max + grama.t_max) <= 15.05 and cheio >= 0.99
+    return ok, (f"maior erro da água {erro:+.3f} mm (limite 0,1); solo até {max(m.t_max):.2f} °C, com grama {max(grama.t_max):.2f} "
+                f"(limite 15,05); fundo {100 * cheio:.0f} % "
+                f"cheio; escoam e empoçam {sobra:.1f} mm; {nc} subpassos sem convergir")
+
+
+def teste_agua_sobe_pelo_fundo():
+    """30 cm de areia (SP) a 96 % da saturação, sem chuva, com o fundo fechado e 18 mm/h entrando por ele nas horas 1 a 3: enche e transborda pelo topo.
+    Toda a água que não cabe vai para a poça ou escorre, com o calor dela: tudo a 15 °C e sem sol, então nada passa de 15 °C. O balanço
+    é o do fim, com o fundo fechado de novo: com fluxo, metade dele só entra no subpasso seguinte (Crank-Nicolson)."""
+    fp = fm.flow_param
+
+    def _fp(state, isn, *a, **k):
+        r = fp(state, isn, *a, **k)
+        if isn != 1:
+            return r
+        q = 5e-6 if 2 <= state.iw <= 4 else 0.0                        # m/s, para cima
+        state.vin[1] += float(r[0]) - q
+        state.flowl[1] = 4.19e6 * q
+        return (q,) + tuple(r[1:])
+
+    fm.flow_param = _fp
+    try:
+        h, m = _solo_nu_sintetico(6, [(0.0, 15.0), (2.0, 15.0)], lambda k: 15.0, lambda k: 0.0, [SoilLayer(6, 0.3)], umidade=0.96)
+    finally:
+        fm.flow_param = fp
+    erro, sobra = h[-1][1], (m.fm.profile.escoamento + float(m.state.hpond)) * 1e3
+    ok = abs(erro) <= 0.1 and max(m.t_max) <= 15.05 and sobra >= 10.0
+    return ok, (f"erro da água {erro:+.3f} mm (limite 0,1); solo até {max(m.t_max):.2f} °C (limite 15,05); transbordam "
+                f"{sobra:.1f} mm (mínimo 10); {len(m.fm.profile.nao_convergidos)} subpassos sem convergir")
+
+
+def teste_areia_sobre_silte():
+    """10 cm de areia (SP) sobre 50 cm de silte plástico (MH), com 160 mm de chuva em 8 h: a frente úmida é brusca e parte dos subpassos não
+    converge, sem nenhum nó cheio. A umidade sai do balanço dos fluxos, então nada some; e tudo a 15 °C, sem sol, não passa de 15 °C."""
+    h, m = _solo_nu_sintetico(10, [(0.0, 15.0), (2.0, 15.0)], lambda k: 15.0, lambda k: 20.0 if 1 <= k < 9 else 0.0,
+                              [SoilLayer(6, 0.1), SoilLayer(13, 0.5)])
+    erro = max((x[1] for x in h), key=abs)
+    ok = abs(erro) <= 0.1 and max(m.t_max) <= 15.05
+    return ok, (f"maior erro da água {erro:+.3f} mm (limite 0,1); solo até {max(m.t_max):.2f} °C (limite 15,05); "
+                f"{len(m.fm.profile.nao_convergidos)} subpassos sem convergir")
+
+
 # (nome, função, deve passar hoje?)
 TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 Stefan", teste_stefan, True),
           ("4 LW", teste_lw, True), ("5 princípio do máximo", teste_maximo, True),
@@ -1469,7 +1529,10 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("45 energia da sublimação", teste_energia_da_sublimacao, True),
           ("46 degelo no solo cheio", teste_degelo_no_solo_cheio, True),
           ("47 chuva abaixo da condutividade saturada", teste_chuva_abaixo_de_ks, True),
-          ("48 camadas em série", teste_camadas_em_serie, True)]
+          ("48 camadas em série", teste_camadas_em_serie, True),
+          ("63 substrato cheio sobre a laje", teste_substrato_cheio_sobre_laje, True),
+          ("64 água que sobe pelo fundo", teste_agua_sobe_pelo_fundo, True),
+          ("65 areia sobre silte", teste_areia_sobre_silte, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
