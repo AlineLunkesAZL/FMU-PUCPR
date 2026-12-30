@@ -517,6 +517,7 @@ def surfenergy(
     dmet,
     *,
     lowveg_met: Optional[Callable[..., LowVegMetResult]] = None,
+    evap_max: float = math.inf,
 ) -> SurfaceEnergy:
     """Surface energy-balance coefficients and sums for one node.
 
@@ -544,6 +545,8 @@ def surfenergy(
             ``sigfl > eps and icase != 4`` path. See module docstring for
             the contract. ``None`` raises :class:`NotImplementedError` if
             that path is reached.
+        evap_max: água que o nó de cima pode ceder [m/s de água líquida]; não está
+            no Fortran. Ver new_profile._agua_disponivel.
 
     Returns:
         A :class:`SurfaceEnergy`. Also mutates ``state`` (docstring).
@@ -729,7 +732,13 @@ def surfenergy(
     lheatg = ldragcoeff * lh * state.uaf * rhoag
     lheatg = _round10(lheatg)
     # E3: em m/s de água líquida, negativo quando evapora (o Fortran dividia pela densidade do vapor).
-    evapcm = _round20(lheatg * (mixraf - rhsurf * mixrgrs) / (dense(TREF, 0.0, Phase.WATER) * lh))
+    por_lheatg = (mixraf - rhsurf * mixrgrs) / (dense(TREF, 0.0, Phase.WATER) * lh)
+    evapcm = _round20(lheatg * por_lheatg)
+    # Sem água para tanto, a evaporação cai para a que há (CLM5, eqs. 5.142 e 5.143), e o calor latente e a derivada dele, na
+    # mesma razão: a água e a energia continuam as mesmas. O calor que sobra fica no balanço da superfície.
+    if evapcm < -evap_max:
+        lheatg = _round10(-evap_max / por_lheatg)
+        evapcm = _round20(lheatg * por_lheatg)
 
     lhtf = state.lail * cf * lh * state.uaf * rhoaf  # W/m^2
     lhtf = _round20(lhtf)

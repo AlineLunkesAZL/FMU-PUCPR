@@ -90,7 +90,10 @@ Cinquenta e um casos, cada um com alguns segundos a meio minuto. A docstring do 
 48. entre duas camadas saturadas passa a condutividade em série, e sobre concreto não passa quase nada;
 63. o substrato que enche sobre a laje não perde água nem esquenta: o que não cabe empoça ou escorre (os números 49 a 62 são da Fase 5);
 64. a água que sobe pelo fundo de um solo cheio transborda para a poça, com o calor dela;
-65. a chuva em areia sobre silte não some nem esquenta o solo, mesmo nos subpassos que não convergem.
+65. a chuva em areia sobre silte não some nem esquenta o solo, mesmo nos subpassos que não convergem;
+68. no solo quase seco, a evaporação e o latente param na umidade residual, sem criar água (66 e 67 são do PR da malha);
+69. o mesmo com o nó de cima seco e congelado: conta o gelo e o líquido;
+70. nesse solo seco e congelado, a entalpia da coluna cai o que o topo perde.
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
 fluxo do fundo, para isolar a condução. Os casos 6, 13, 15 a 18 e 20 são FALHAS

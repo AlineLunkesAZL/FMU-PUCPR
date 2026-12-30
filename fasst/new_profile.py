@@ -640,16 +640,35 @@ def _mudar_fase(state, d1i, d2i) -> None:
 def _evaporar_do_gelo(state: FasstState, taxa: float, volume: float) -> None:
     """Evaporação (taxa < 0) ou orvalho (m/s de água) no nó de cima congelado, num subpasso: sai ou entra no gelo.
 
+    O que o gelo não cobre, porque derreteu no subpasso, sai do líquido.
     Se o surfenergy cobrou o calor de evaporar, o de fundir o gelo que saiu vem do próprio nó. Se cobrou o de sublimar
     (meltfl "s", com vento fraco), a fusão já está no fluxo, e o nó a recebe de volta. `volume` é o térmico (delzt, m): a água
     do nó ocupa delzs, e a razão entre os dois é a mesma da chuva em soil_tmp.
     """
     n = state.nnodes
     rhoi = dense(min(state.stt[n], TREF), 0.0, Phase.ICE)
-    novo = max(0.0, state.ice[n] + taxa * state.deltat_fasst / state.delzs[n] * dense(TREF, 0.0, Phase.WATER) / rhoi)
+    rhow = dense(TREF, 0.0, Phase.WATER)
+    quer = state.ice[n] + taxa * state.deltat_fasst / state.delzs[n] * rhow / rhoi
+    novo = max(0.0, quer)
+    if quer < 0.0:
+        state.soil_moist[n] = max(0.0, state.soil_moist[n] + quer * rhoi / rhow)
+        state.phead[n] = head(state, n, state.soil_moist[n])
     ja_pago = state.delzs[n] / volume if state.meltfl == "s" else 0.0
     state.stt[n] += (1.0 - ja_pago) * (novo - state.ice[n]) * rhoi * LHFUS / state.grspheat[n]
     state.ice[n] = novo
+
+
+def _agua_disponivel(state: FasstState, sm_old: np.ndarray, iceo: np.ndarray, vino: np.ndarray, sinkro: np.ndarray) -> float:
+    """Água que pode sair do nó de cima no subpasso (m/s) sem passar da umidade residual, fora a que chega pelas faces.
+
+    Conta o líquido e o gelo (CLM5, eq. 5.142) acima do residual. Abaixo dele o solo não cede água à atmosfera: h ≥ hA
+    (HYDRUS-1D 4.17, eq. 2.73); aqui hA é a carga mínima do nó, fixa em initprofile. O fluxo é a média do subpasso anterior
+    com o atual (Crank-Nicolson): desconta a metade do anterior que ainda vai sair, como `_limitar_fluxos` no nó cheio.
+    """
+    n = state.nnodes
+    gelo = iceo[n] * dense(min(state.stt[n], TREF), 0.0, Phase.ICE) / dense(TREF, 0.0, Phase.WATER)
+    tem = sm_old[n] + gelo - state.nsoilp[n, 15] - state.sinkr[n] - 0.5 * sinkro[n]
+    return float(tem * state.delzs[n] / state.deltat_fasst - 0.5 * vino[n])
 
 
 def _infiltrar(state: FasstState, save: NewProfileState, chega: float, plimit: float) -> float:
@@ -681,6 +700,8 @@ def _limitar_fluxos(
       2. do fundo ao topo, o que ainda sobra vai para o nó de cima e, no último, volta à poça (a regra do CLM 4.0,
          NCAR/TN-478, seção 7.5, para o excesso de cada camada).
     A vaga desconta a metade do fluxo anterior que ainda vai entrar (Crank-Nicolson), como em `_infiltrar`.
+    No nó de cima seco é o contrário: já no residual, ele não cede água ao nó de baixo, o que o vapor fazia com a superfície
+    quente (a evaporação já vem limitada do surfenergy). O latente desse vapor fica com ele.
     """
     n, dt = state.nnodes, state.deltat_fasst
     solo = [False] + [state.ntype[i] <= 25 for i in range(1, n + 1)]     # 26 é água; 27, ar
@@ -713,6 +734,13 @@ def _limitar_fluxos(
         dq = sobra(i)
         if dq > 0.0 and solo[i + 1]:
             muda_face(i, dq)
+    desce = -(qbot + sum(float(state.vin[i]) for i in range(1, n)))
+    corta = min(float(state.vin[n]) - _agua_disponivel(state, sm_old, iceo, vino, sinkro), desce)
+    if corta > 0.0 and solo[n] and solo[n - 1]:
+        latente = state.fv1[n] * corta / desce                           # em cima não há fluxo de vapor: fv1 é só o da face de baixo
+        state.fv1[n] -= latente
+        state.fv1[n - 1] += latente
+        muda_face(n - 1, corta)
     volta = max(0.0, sobra(n))
     state.vin[n] += volta
     state.flowu[n] += rc[n] * volta
@@ -1764,6 +1792,13 @@ def new_profile(
                     state, 1, qtop, qtopv, simeltsm, zt, delzt
                 )
 
+        def evap_max() -> float:
+            """Teto da evaporação do solo (m/s); a poça, a neve e a água aberta não têm."""
+            if not conta_topo or tem_poca or state.ntype[nnodes] > 25:
+                return math.inf
+            sobe = qbot + sum(float(state.vin[i]) for i in range(1, nnodes))
+            return max(0.0, _agua_disponivel(state, sm_old, iceo, vino, sinkro) + qtop + max(0.0, sobe))
+
         iter_ = 0
         iflag = 0
         errorm = 1.1e0 * _ALLOWERRORM
@@ -1895,7 +1930,7 @@ def new_profile(
             # -- surface energy flux, mid-iteration --------------------------
             stempt = state.toptemp
 
-            fe = surfenergy(state, ii, iter_, sn, kave, sthick, pdens, dmet, lowveg_met=lowveg_met)
+            fe = surfenergy(state, ii, iter_, sn, kave, sthick, pdens, dmet, lowveg_met=lowveg_met, evap_max=evap_max())
             evaprate = fe.evapcm
             rhsurf = fe.rhsurf
             pheatf, pheatg = fe.pheatf, fe.pheatg
@@ -2102,7 +2137,7 @@ def new_profile(
             temp2 = state.stt[sn - 1]
             stempt = state.toptemp
 
-            fe = surfenergy(state, ii, iter_, sn, kave, sthick, pdens, dmet, lowveg_met=lowveg_met)
+            fe = surfenergy(state, ii, iter_, sn, kave, sthick, pdens, dmet, lowveg_met=lowveg_met, evap_max=evap_max())
             evaprate = fe.evapcm
             rhsurf = fe.rhsurf
             pheatf, pheatg = fe.pheatf, fe.pheatg
