@@ -5,12 +5,13 @@ correção (B1, B11, D1), a mudança de fase por entalpia (B2/B4), a Fase 2 (B8,
 (calor latente da água na rasteira), a Fase 4 (gelo: heave desligado e B3; C4, volume do nó de cima do solo sob a
 rasteira; coeficiente de troca do `newdrag` com vento fraco), a D4 (troca de calor da folha da rasteira conforme o
 TR-04-25), as correções da água (PR #21: interceptação e lâmina na folha, infiltração e poça, evaporação do solo e
-água das raízes) e a média da condutividade hidráulica entre os nós (a chuva abaixo da condutividade saturada não escorre
-mais). Com a água fechando, o solo do caso B não congela mais.
+água das raízes), a média da condutividade hidráulica entre os nós (a chuva abaixo da condutividade saturada não escorre
+mais) e o limite do nó cheio, com a umidade do solo tirada do balanço dos fluxos em todo subpasso (PR #24). Com a água fechando, o solo do caso B não congela mais.
 A primeira, igual ao Fortran, está no histórico (tag `v0.1-baseline-grayling`; antes da Fase 1,
 `baseline-antes-fase1`; antes da Fase 2, `baseline-antes-fase2`; antes da Fase 3, `baseline-antes-fase3`;
 antes da Fase 4, `baseline-antes-fase4`; antes da D4, `baseline-antes-d4`;
-antes das correções da água, `baseline-antes-agua`; antes da média da condutividade, `baseline-antes-media-k`).
+antes das correções da água, `baseline-antes-agua`; antes da média da condutividade, `baseline-antes-media-k`;
+antes do balanço da umidade, `baseline-antes-balanco-agua`).
 
 Esta é a "resposta certa" para os testes de regressão da FMU. Os CSVs são a saída do FASST
 em Python nos dois casos do pacote `referencia_fortran_grayling` (enviado pela orientadora).
@@ -18,7 +19,7 @@ em Python nos dois casos do pacote `referencia_fortran_grayling` (enviado pela o
 
 | item | valor |
 |---|---|
-| código | `main` após o PR #21 (`c008307`) + média da condutividade entre nós (`526ddc5`) |
+| código | `main` após o PR #22 (`5dd88d7`) + nó cheio e balanço da umidade (PR #24, `c4ef117`) |
 | Python | 3.14.10 |
 | NumPy | 2.5.2 |
 | sistema | Windows-10-10.0.19045-SP0 |
@@ -74,14 +75,14 @@ Os valores são os números impressos pelo FASST, sem reformatar.
 
 | arquivo | linhas (sem cabeçalho) | colunas | sha256 |
 |---|---|---|---|
-| `2026-11-12-grayling-A-fst.csv` | 648 | 49 | `5dab89d34c4916d5cbcd2fb36a35e75c27c7dc96b58400b4df4c2e56f2b30805` |
-| `2026-11-12-grayling-A-flx.csv` | 648 | 18 | `66e12e5565af028b5685c9bc38cee60f2f5d14899ec76d83bbc30dffc2086b5e` |
-| `2026-11-12-grayling-A-vgt.csv` | 648 | 22 | `ec9f7e03902e2a9b3bce13abd63e709b296df81645670aab058130d09c2065f3` |
-| `2026-11-12-grayling-A-grd.csv` | 7776 | 14 | `ba7d8f7844a1cc4b90c37a2b51717cc8722e3b0c9898b57afeabf0dae1ed6f8c` |
-| `2026-11-12-grayling-B-fst.csv` | 648 | 49 | `2dc5f38f8f6e02e3864a2b4729cf525677c6f2088b20b7f274f9009c1afa3356` |
-| `2026-11-12-grayling-B-flx.csv` | 648 | 18 | `679ff88294a1406d7f65276d6e9c2f98d492ac7ff5dc0036252bcf083c96d362` |
-| `2026-11-12-grayling-B-vgt.csv` | 648 | 22 | `911ae2fb1d4f7c954d1eeef72536bcdbb2001f734b3f1a4c7f9508c325559014` |
-| `2026-11-12-grayling-B-grd.csv` | 7776 | 14 | `b1da93996adb409124476c19b63d9192d1f8ae60c3e84d4d133a002628772361` |
+| `2026-11-12-grayling-A-fst.csv` | 648 | 49 | `b9a46b6bc9e26f0c599d0f4b50870e0d2c0ff33b24bbed2db166523bafd8fa6f` |
+| `2026-11-12-grayling-A-flx.csv` | 648 | 18 | `b2837db4f14800eefc8160f89b2a8378b177c5d4f5f1994d9dd7038c309c3b1d` |
+| `2026-11-12-grayling-A-vgt.csv` | 648 | 22 | `564ca7c41d600bc7bd32f9f889b491f9791cc68fe8235db4c5d9c10e4de1f068` |
+| `2026-11-12-grayling-A-grd.csv` | 7776 | 14 | `12cce310d3ff20cb44eccf46a4db93ebe4e0f47c160da0c5a10ef4b79c5b8e11` |
+| `2026-11-12-grayling-B-fst.csv` | 648 | 49 | `c3d6db77343cc9c63ba88a21b2ad98102222134b7cdbfb3201c3069be7959cb1` |
+| `2026-11-12-grayling-B-flx.csv` | 648 | 18 | `d2294ee65d7e7069777778d3cde94734ea674f174f3e26a94320cf2a4c30207a` |
+| `2026-11-12-grayling-B-vgt.csv` | 648 | 22 | `0b982b44c652f556c75f25c894d12c36b35bd57002880c8eb1d759e84475eb0a` |
+| `2026-11-12-grayling-B-grd.csv` | 7776 | 14 | `8a8e9a37d035ba71991c7d016b384b7f879a2565b825275ecf0748ddd12bcd14` |
 
 `fst` = superfície, `flx` = fluxos de energia, `vgt` = vegetação, `grd` = perfil do solo
 (12 nós por hora, chave `N`).
