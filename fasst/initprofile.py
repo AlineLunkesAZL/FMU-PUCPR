@@ -1080,7 +1080,7 @@ def initprofile(
     deltatt = 0.0
     deltatm = 0.0
     for i in range(1, nnodes + 1):
-        # Os nos de cima e de fundo sao fronteiras: o volume e meio espacamento (HYDRUS-1D, manual 4.17, secao 7.3;
+        # Os nos de cima e de fundo sao fronteiras: o volume e meio espacamento (HYDRUS-1D, manual 4.17, secoes 7.3 e 7.4.4;
         # teste 66). O Fortran usava o espacamento inteiro, que segue em `dz`, o do criterio de estabilidade: com meio volume e um
         # vizinho so, a difusao explicita tem o limite do no do meio com esse espacamento.
         if i == 1:
