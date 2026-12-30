@@ -637,18 +637,17 @@ def _mudar_fase(state, d1i, d2i) -> None:
         state.phead[i] = head(state, i, state.soil_moist[i])
 
 
-def _evaporar_do_gelo(state: FasstState, taxa: float, volume: float) -> None:
+def _evaporar_do_gelo(state: FasstState, taxa: float) -> None:
     """Evaporação (taxa < 0) ou orvalho (m/s de água) no nó de cima congelado, num subpasso: sai ou entra no gelo.
 
     Se o surfenergy cobrou o calor de evaporar, o de fundir o gelo que saiu vem do próprio nó. Se cobrou o de sublimar
-    (meltfl "s", com vento fraco), a fusão já está no fluxo, e o nó a recebe de volta. `volume` é o térmico (delzt, m): a água
-    do nó ocupa delzs, e a razão entre os dois é a mesma da chuva em soil_tmp.
+    (meltfl "s", com vento fraco), a fusão já está no fluxo, e a temperatura do nó não muda.
     """
     n = state.nnodes
     rhoi = dense(min(state.stt[n], TREF), 0.0, Phase.ICE)
     novo = max(0.0, state.ice[n] + taxa * state.deltat_fasst / state.delzs[n] * dense(TREF, 0.0, Phase.WATER) / rhoi)
-    ja_pago = state.delzs[n] / volume if state.meltfl == "s" else 0.0
-    state.stt[n] += (1.0 - ja_pago) * (novo - state.ice[n]) * rhoi * LHFUS / state.grspheat[n]
+    if state.meltfl != "s":
+        state.stt[n] += (novo - state.ice[n]) * rhoi * LHFUS / state.grspheat[n]
     state.ice[n] = novo
 
 
@@ -1502,8 +1501,7 @@ def new_profile(
                 delzt[i] = 5e-1 * (zt[i + 1] - zt[i - 1])
             delzt[i] = _round18(delzt[i])
         elif i == 1:
-            # B8 (pente fino, Etapa 2): o no do fundo e fronteira; seu volume e a metade da distancia
-            # ao vizinho (delzs guarda a distancia inteira, que o criterio de estabilidade usa).
+            # B8 (pente fino, Etapa 2): o no do fundo e fronteira; seu volume e a metade da distancia ao vizinho.
             delzt[i] = _round18(5e-1 * (zt[i + 1] - zt[i]))
         else:
             delzt[i] = _round18(state.delzs[i])
@@ -2083,7 +2081,7 @@ def new_profile(
             )
 
         if infiltra and tem_gelo:          # antes de guardar o estado: o próximo subpasso parte já sem esse gelo
-            _evaporar_do_gelo(state, evaprate, delzt[nnodes])
+            _evaporar_do_gelo(state, evaprate)
 
         for i in range(1, ntot + 1):
             y[1, i] = state.stt[i]
