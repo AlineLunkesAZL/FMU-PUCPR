@@ -1495,7 +1495,7 @@ def teste_areia_sobre_silte():
 def teste_evaporacao_no_residual():
     """15 cm de areia (SP) quase seca sobre 30 cm de concreto, ar a 33 °C e 15 % de umidade, vento de 6 m/s e sol de 900 W/m², 12 h: o nó de cima
     chega à umidade residual. A evaporação, e o calor latente dela, não passam da água que ele tem acima do residual mais a que sobe
-    (HYDRUS-1D 4.17, eqs. 2.72 e 2.73; CLM5, eqs. 5.142 e 5.143), e ele não cede vapor ao nó de baixo."""
+    (HYDRUS-1D 4.17, eqs. 2.72 e 2.73; CLM5, eqs. 2.5.142 e 2.5.143), e ele não cede vapor ao nó de baixo."""
     h, m = _solo_nu_sintetico(12, [(0.0, 33.0), (2.0, 33.0)], lambda k: 33.0, lambda k: 0.0, [SoilLayer(6, 0.15), SoilLayer(20, 0.3)],
                               umidade=0.045, ws=6.0, rh=15.0, sol=900.0)
     erro, nc, seco = max((x[1] for x in h), key=abs), len(m.fm.profile.nao_convergidos), min(m.topo)
@@ -1506,7 +1506,7 @@ def teste_evaporacao_no_residual():
 
 def teste_sublimacao_no_residual():
     """50 cm de areia (SP) com umidade 0,10, ar de −12 a +4 °C, a 40 % de umidade e vento de 6 m/s, 18 h: o gelo do nó de cima sublima até a umidade
-    residual. O que sai conta o gelo e o líquido (CLM5, eq. 5.142), e o residual não volta do nada para congelar e sublimar de novo."""
+    residual. O que sai conta o gelo e o líquido (CLM5, eq. 2.5.142), e o residual não volta do nada para congelar e sublimar de novo."""
     h, m = _solo_nu_sintetico(18, [(0.0, 0.5), (2.0, 3.0)], lambda k: -4.0 + 8.0 * math.sin(2.0 * math.pi * (k - 9) / 24.0), lambda k: 0.0,
                               [SoilLayer(6, 0.5)], umidade=0.10, ws=6.0, rh=40.0)
     st, erro = m.state, max((x[1] for x in h), key=abs)

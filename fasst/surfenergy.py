@@ -734,7 +734,7 @@ def surfenergy(
     # E3: em m/s de água líquida, negativo quando evapora (o Fortran dividia pela densidade do vapor).
     por_lheatg = (mixraf - rhsurf * mixrgrs) / (dense(TREF, 0.0, Phase.WATER) * lh)
     evapcm = _round20(lheatg * por_lheatg)
-    # Sem água para tanto, a evaporação cai para a que há (CLM5, eqs. 5.142 e 5.143), e o calor latente e a derivada dele, na
+    # Sem água para tanto, a evaporação cai para a que há (CLM5, eqs. 2.5.142 e 2.5.143), e o calor latente e a derivada dele, na
     # mesma razão: a água e a energia continuam as mesmas. O calor que sobra fica no balanço da superfície.
     if evapcm < -evap_max:
         lheatg = _round10(-evap_max / por_lheatg)

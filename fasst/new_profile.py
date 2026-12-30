@@ -661,7 +661,7 @@ def _evaporar_do_gelo(state: FasstState, taxa: float, volume: float) -> None:
 def _agua_disponivel(state: FasstState, sm_old: np.ndarray, iceo: np.ndarray, vino: np.ndarray, sinkro: np.ndarray) -> float:
     """Água que pode sair do nó de cima no subpasso (m/s) sem passar da umidade residual, fora a que chega pelas faces.
 
-    Conta o líquido e o gelo (CLM5, eq. 5.142) acima do residual. Abaixo dele o solo não cede água à atmosfera: h ≥ hA
+    Conta o líquido e o gelo (CLM5, eq. 2.5.142) acima do residual. Abaixo dele o solo não cede água à atmosfera: h ≥ hA
     (HYDRUS-1D 4.17, eq. 2.73); aqui hA é a carga mínima do nó, fixa em initprofile. O fluxo é a média do subpasso anterior
     com o atual (Crank-Nicolson): desconta a metade do anterior que ainda vai sair, como `_limitar_fluxos` no nó cheio.
     """
