@@ -1532,7 +1532,7 @@ def teste_energia_no_residual():
 def _latente_com_umidade(caso, fracoes):
     """Às 14 h do 1º dia do Grayling (sem chuva), numa cópia do estado: nó de cima a 55 °C com cada uma das `fracoes` da porosidade em água.
     Devolve, para cada uma, o latente do balanço de energia (sflux) e o da água que evapora, em W/m², o resultado do surfenergy e a
-    transpiração da folha (m/s)."""
+    transpiração da folha (m/s). O teto da evaporação (`evap_max`) fica desligado: aqui se mede o que a fórmula pede."""
     met, achado = ler_met(MET), []
     m = FasstStep(parametros(caso), registro(met[0]))
     se, sf, k0 = npm.surfenergy, sem.sflux, [0]

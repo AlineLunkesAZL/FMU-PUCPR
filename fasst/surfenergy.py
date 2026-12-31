@@ -185,7 +185,7 @@ Known, UNCORRECTED points (all doc-verified; do not silently "fix")
   exception) is used for ``dsqrt(dsnow)`` in the ``sfac`` block and
   ``hfol_tot/hm`` on the ``icase == 4`` path, where a zero denominator is
   plausible in normal operation and the Fortran recovers via the
-  ``if(t2 > 5d1)`` clamp / a large ``ftemp``. ``vpressa/vpsatgr`` and
+  ``if(t2 > 5d1)`` clamp / a large ``ftemp``.
   ``soil_moist/porosity`` (``rhsurf`` branch) and every division inside
   :func:`newdrag` are left as plain ``/``: their zero cases are corrupt
   input (zero air pressure, unset soil parameters) outside the validation
@@ -258,7 +258,7 @@ def _fdiv(x: float, y: float) -> float:
     ``+inf`` and the immediately-following ``if(t2 > 5d1) t2 = 5d1`` clamp
     recovers; Python's ``/`` would raise first. Mirrors
     ``fasst/sp_humid.py::_fdiv``. Other unguarded divisions in this file
-    (``vpressa/vpsatgr``, ``sm/porosity``, and :func:`newdrag`'s internals)
+    (``sm/porosity``, and :func:`newdrag`'s internals)
     are left as plain ``/`` -- their zero cases are corrupt input outside
     the validation grid; see the transcription doc, doc point 16.
     """
