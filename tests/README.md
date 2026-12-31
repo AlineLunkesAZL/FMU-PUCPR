@@ -42,7 +42,7 @@ Com o sinal antigo do calor latente (no código do PR #15), o teste falha: 23/09
 
 ## `testar_solucoes_conhecidas.py`: soluções conhecidas
 
-Cinquenta e dois casos, cada um com alguns segundos a meio minuto. A docstring do script (casos 1 a 21) e a de cada função (22 a 48 e 63 a 65) descrevem o caso e seu limite:
+Cinquenta e cinco casos, cada um com alguns segundos a meio minuto. A docstring do script (casos 1 a 21) e a de cada função (22 a 48, 63 a 65 e 68 a 71) descrevem o caso e seu limite:
 1. degrau de fluxo num meio semi-infinito (erfc);
 2. estado estacionário linear;
 3. avanço da frente de congelamento (Stefan);
