@@ -121,9 +121,10 @@ from comparar_baseline_grayling import MET, ler_met, parametros, registro  # noq
 import fasst.fasst_main as fm  # noqa: E402
 import fasst.new_profile as npm  # noqa: E402
 import fasst.soil_tmp as stm  # noqa: E402
+import fasst.surfenergy as sem  # noqa: E402
 from fasst.surfenergy import newdrag  # noqa: E402
 from fasst.constants import LHFUS, TREF  # noqa: E402
-from fasst.functions import Phase, thconds  # noqa: E402
+from fasst.functions import Phase, dense, thconds  # noqa: E402
 from fasst.indices import MetCol  # noqa: E402
 from fasst.fasst_step import FasstStep, LowVegetation, SoilLayer  # noqa: E402
 
@@ -588,7 +589,7 @@ def _solo_nu_grayling(ini, fim, sem_evaporar=False):
 
     def _se(st, ii, *a, **k):
         r = se(st, ii, *a, **k)
-        sub[:] = ii, r.lheatg * (r.mixraf - r.rhsurf * r.mixrgrs) / r.lh * st.deltat_fasst          # kg/m² = mm
+        sub[:] = ii, r.lheatg * r.rhsurf * (r.mixraf - r.mixrgrs) / r.lh * st.deltat_fasst          # kg/m² = mm
         return r
 
     def _fp(st, isn, qtop, qtopv, *a, **k):
@@ -613,10 +614,10 @@ def _solo_nu_grayling(ini, fim, sem_evaporar=False):
 
 
 def teste_evaporacao_remove_agua():
-    (le, qv, _), com, m = _solo_nu_grayling(0, 24)
-    sem = _solo_nu_grayling(0, 24, sem_evaporar=True)[1]
+    (le, qv, _), com, m = _solo_nu_grayling(0, 36)
+    sem = _solo_nu_grayling(0, 36, sem_evaporar=True)[1]
     ok = le < -0.1 and abs(qv - le) <= 0.02 * abs(le) and abs((com - sem) - le) <= 0.1 * abs(le) and m.pior_subpasso <= 1e-5
-    return ok, (f"solo nu, 24 h: o latente equivale a {le:+.3f} mm; pelo topo passam {qv:+.3f} mm (qtopv, positivo entra); "
+    return ok, (f"solo nu, 36 h: o latente equivale a {le:+.3f} mm; pelo topo passam {qv:+.3f} mm (qtopv, positivo entra); "
                 f"a coluna muda {com - sem:+.3f} mm por causa disso; num subpasso, o topo difere do latente em até "
                 f"{m.pior_subpasso:.1e} mm (limite 1e-5)")
 
@@ -646,7 +647,7 @@ def _solo_nu_sintetico(horas, temperaturas, ar, chuva, camadas=None, caso="A", u
         r = se(state, ii, *a, **k)
         sub[0] = ii
         if ii >= 1:
-            S["latente", ii] = r.lheatg * (r.mixraf - r.rhsurf * r.mixrgrs) / r.lh * state.deltat_fasst        # kg/m² = mm
+            S["latente", ii] = r.lheatg * r.rhsurf * (r.mixraf - r.mixrgrs) / r.lh * state.deltat_fasst        # kg/m² = mm
         return r
 
     def _fp(state, isn, *a, **k):
@@ -1292,7 +1293,7 @@ def _energia_do_solo_congelado(ventos, umidade):
             r, dt = U[0], s.deltat_fasst
             F[0] += dt * (0.5 * (r.isurfg + s.isurfoldg) + 0.075)                       # fluxo do topo e do fundo (W/m²)
             if s.meltfl == "s":
-                F[1] += r.lheatg * (r.mixraf - r.rhsurf * r.mixrgrs) / r.lh * dt        # kg/m²; sublimar < 0
+                F[1] += r.lheatg * r.rhsurf * (r.mixraf - r.mixrgrs) / r.lh * dt        # kg/m²; sublimar < 0
             return mf(s, *a)
 
         npm.surfenergy, npm._mudar_fase = _se, _mf
@@ -1493,11 +1494,11 @@ def teste_areia_sobre_silte():
 
 
 def teste_evaporacao_no_residual():
-    """15 cm de areia (SP) quase seca sobre 30 cm de concreto, ar a 33 °C e 15 % de umidade, vento de 6 m/s e sol de 900 W/m², 12 h: o nó de cima
-    chega à umidade residual. A evaporação, e o calor latente dela, não passam da água que ele tem acima do residual mais a que sobe
+    """15 cm de turfa (PT) quase seca sobre 30 cm de concreto, ar a 33 °C e 15 % de umidade, vento de 6 m/s e sol de 900 W/m², 12 h: o nó de cima
+    chega à umidade residual. Turfa porque o residual dela é alto (0,24) e beta ali é 0,04; na areia, beta no residual é 3e-6 e o teto não age. A evaporação, e o calor latente dela, não passam da água que ele tem acima do residual mais a que sobe
     (HYDRUS-1D 4.17, eqs. 2.72 e 2.73; CLM5, eqs. 2.5.142 e 2.5.143), e ele não cede vapor ao nó de baixo."""
-    h, m = _solo_nu_sintetico(12, [(0.0, 33.0), (2.0, 33.0)], lambda k: 33.0, lambda k: 0.0, [SoilLayer(6, 0.15), SoilLayer(20, 0.3)],
-                              umidade=0.045, ws=6.0, rh=15.0, sol=900.0)
+    h, m = _solo_nu_sintetico(12, [(0.0, 33.0), (2.0, 33.0)], lambda k: 33.0, lambda k: 0.0, [SoilLayer(15, 0.15), SoilLayer(20, 0.3)],
+                              umidade=0.33, ws=6.0, rh=15.0, sol=900.0)
     erro, nc, seco = max((x[1] for x in h), key=abs), len(m.fm.profile.nao_convergidos), min(m.topo)
     ok = abs(erro) <= 0.002 and 0.99 <= seco <= 1.05
     return ok, (f"maior erro da água {erro:+.4f} mm (limite 0,002) para {-h[-1][0]:.3f} mm evaporados; nó de cima desce a {seco:.3f} do residual "
@@ -1526,6 +1527,56 @@ def teste_energia_no_residual():
     topo perde. Antes o residual voltava do nada, e a conta não fechava."""
     dh, q, _ = _energia_do_solo_congelado((6.0,), 0.10)[6.0]
     return abs(dh / q - 1.0) <= 0.02, f"ΔH {dh / 1e6:.3f}, esperado {q / 1e6:.3f} MJ/m² ({100 * (dh / q - 1):+.2f} %, limite 2 %)"
+
+
+def _latente_com_umidade(caso, fracoes):
+    """Às 14 h do 1º dia do Grayling (sem chuva), numa cópia do estado: nó de cima a 55 °C com cada uma das `fracoes` da porosidade em água.
+    Devolve, para cada uma, o latente do balanço de energia (sflux) e o da água que evapora, em W/m², o resultado do surfenergy e a
+    transpiração da folha (m/s). O teto da evaporação (`evap_max`) fica desligado: aqui se mede o que a fórmula pede."""
+    met, achado = ler_met(MET), []
+    m = FasstStep(parametros(caso), registro(met[0]))
+    se, sf, k0 = npm.surfenergy, sem.sflux, [0]
+
+    def _se(st, ii, *a, **k):
+        for frac in fracoes if k0[0] == 14 and not achado else ():
+            c, a2, lat = copy.deepcopy(st), copy.deepcopy(a), []
+            n = c.nnodes
+            c.stt[n], c.soil_moist[n], c.ice[n], c.hpond = 55.0 + TREF, frac * c.nsoilp[n, 9], 0.0, 0.0
+
+            def _sf(s, vflag, *b):
+                f = sf(s, vflag, *b)
+                if vflag == 0:
+                    lat.append(f.lhw)
+                return f
+
+            sem.sflux = _sf
+            try:
+                r = se(c, ii, *a2, **{**k, "evap_max": math.inf})
+            finally:
+                sem.sflux = sf
+            achado.append((lat[0], r.evapcm * dense(TREF, 0.0, Phase.WATER) * r.lh, r, float(c.etrl)))
+        return se(st, ii, *a, **k)
+
+    with trocar(surfenergy=_se):
+        for k in range(15):
+            k0[0] = k
+            m.step(None if k == 0 else registro(met[k]))
+    return achado
+
+
+def teste_solo_sem_agua():
+    """Solo nu (A) e sob grama que transpira (B), a 55 °C. Sem água no nó de cima (beta = 0) o solo não evapora: a umidade da superfície é a do ar
+    junto dela. Com metade da porosidade em água, beta = 1/4 e o fluxo é beta·(q_af − q_sat) (Lee e Pielke, 1992, eqs. 3, 5 e 7; TR-04-25,
+    eqs. 36 e 40), na energia e na água."""
+    ok, txt = True, []
+    for caso in "AB":
+        (en0, ag0, r0, etr), (en, ag, r, _) = _latente_com_umidade(caso, (0.0, 0.5))
+        esp = r.lheatg * 0.25 * (r.mixraf - r.mixrgrs)
+        ok &= max(abs(en0), abs(ag0)) <= 1e-6 and max(abs(en - esp), abs(ag - esp)) <= 1e-6 * abs(esp) and r0.lheatg > 0.0
+        ok &= caso == "A" or etr > 0.0
+        txt.append(f"{caso}: sem água, energia {en0:+.3f} e água {ag0:+.3f} W/m² (limite 1e-6); com beta = 1/4, {en:+.2f} e {ag:+.2f}, "
+                   f"esperado {esp:+.2f} (limite 1e-6 dele)")
+    return ok, "; ".join(txt)
 
 
 # (nome, função, deve passar hoje?)
@@ -1581,7 +1632,8 @@ TESTES = [("1 erfc", teste_erfc, True), ("2 linear", teste_linear, True), ("3 St
           ("65 areia sobre silte", teste_areia_sobre_silte, True),
           ("68 evaporação no residual", teste_evaporacao_no_residual, True),
           ("69 sublimação no residual", teste_sublimacao_no_residual, True),
-          ("70 energia no residual", teste_energia_no_residual, True)]
+          ("70 energia no residual", teste_energia_no_residual, True),
+          ("71 solo sem água", teste_solo_sem_agua, True)]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

@@ -327,7 +327,7 @@ def sflux(
         temp2: T2 [K] -- the "other" layer (see module docstring).
         h: conduction path length [m]; also the numerator of ``f3``.
             ``h == 0.0`` (exact) disables the conduction term.
-        r1, r2: relative-humidity factors for the latent term and its two
+        r1, r2: moisture factors (0 to 1) for the latent term and its two
             derivatives. Swapped between the ground call
             (``rhsurf, rpp``) and the veg call (``rpp, rhsurf``) -- this is
             the T1/T2 convention, not a defect.
@@ -487,15 +487,11 @@ def sflux(
     dshwfg = _round20(dshwfg)
 
     # -- latent ---------------------------------------------------------------
-    if vflag == 1:
-        # F3: folha = rpp·(q_af − q_sat); os estômatos (r1 = rpp) limitam a troca toda, não só q_sat.
-        lhw = lh * r1 * (sphumidaf - sph)
-        dlhw = _fdiv(lh * (f1 * state.sigfl * r1 - d1) * r1 * dqdt1, d1)    # w.r.t. T1
-        dlhwfg = _fdiv(lh * r1 * f2 * state.sigfl * r2 * dqdt2, d1)         # w.r.t. T2
-    else:
-        lhw = lh * (sphumidaf - r1 * sph)
-        dlhw = _fdiv(lh * (f1 * state.sigfl - d1) * r1 * dqdt1, d1)  # w.r.t. T1 -- unguarded /d1
-        dlhwfg = _fdiv(lh * f2 * state.sigfl * r2 * dqdt2, d1)       # w.r.t. T2 -- unguarded /d1
+    # F3: folha = rpp·(q_af − q_sat) e solo = Mg·(q_af − q_sat) (TR-04-25, eqs. 36 e 40): os estômatos e a umidade do
+    # solo (r1) limitam a troca toda, não só q_sat.
+    lhw = lh * r1 * (sphumidaf - sph)
+    dlhw = _fdiv(lh * (f1 * state.sigfl * r1 - d1) * r1 * dqdt1, d1)    # w.r.t. T1 -- unguarded /d1
+    dlhwfg = _fdiv(lh * r1 * f2 * state.sigfl * r2 * dqdt2, d1)         # w.r.t. T2 -- unguarded /d1
     lhw = _round20(lhw)
     dlhw = _round20(dlhw)
     dlhwfg = _round20(dlhwfg)

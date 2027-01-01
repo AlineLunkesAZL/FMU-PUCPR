@@ -24,7 +24,7 @@ What :func:`surfenergy` does
 -----------------------------
 For one surface node it (1) calls :func:`~fasst.sp_humid.sp_humid` twice
 -- once for the *ground* saturation quantities, once for the *air*
-quantities; (2) sets the surface relative humidity ``rhsurf`` from a
+quantities; (2) sets the ground moisture factor ``rhsurf`` (0 to 1) from a
 branch tree keyed on melt/snow/water/ice/pond state; (3) sets the foliage
 reference temperature ``ftemp`` and, on the vegetated path, calls
 ``lowveg_met`` (see below); (4) computes the drag coefficients via
@@ -185,7 +185,7 @@ Known, UNCORRECTED points (all doc-verified; do not silently "fix")
   exception) is used for ``dsqrt(dsnow)`` in the ``sfac`` block and
   ``hfol_tot/hm`` on the ``icase == 4`` path, where a zero denominator is
   plausible in normal operation and the Fortran recovers via the
-  ``if(t2 > 5d1)`` clamp / a large ``ftemp``. ``vpressa/vpsatgr`` and
+  ``if(t2 > 5d1)`` clamp / a large ``ftemp``.
   ``soil_moist/porosity`` (``rhsurf`` branch) and every division inside
   :func:`newdrag` are left as plain ``/``: their zero cases are corrupt
   input (zero air pressure, unset soil parameters) outside the validation
@@ -258,7 +258,7 @@ def _fdiv(x: float, y: float) -> float:
     ``+inf`` and the immediately-following ``if(t2 > 5d1) t2 = 5d1`` clamp
     recovers; Python's ``/`` would raise first. Mirrors
     ``fasst/sp_humid.py::_fdiv``. Other unguarded divisions in this file
-    (``vpressa/vpsatgr``, ``sm/porosity``, and :func:`newdrag`'s internals)
+    (``sm/porosity``, and :func:`newdrag`'s internals)
     are left as plain ``/`` -- their zero cases are corrupt input outside
     the validation grid; see the transcription doc, doc point 16.
     """
@@ -319,7 +319,7 @@ class SurfaceEnergy:
 
     # -- Fortran intent(out), subroutine-argument order --------------------
     evapcm: float     # surface evaporation/sublimation rate [m/s] -- liquid water, < 0 evaporates
-    rhsurf: float     # surface relative humidity [0..1]
+    rhsurf: float     # ground moisture factor Mg [0..1] (TR-04-25, eqs. 23 and 36), not a relative humidity
     pheatf: float     # foliage precipitation heat coefficient [W/m^2/K] (from lowveg_met)
     pheatg: float     # ground precipitation heat coefficient [W/m^2/K]
     mixrf: float      # foliage mixing ratio (from lowveg_met)
@@ -600,7 +600,10 @@ def surfenergy(
     wetbulba = a.wetbulb
     vpsata = a.vpsat
 
-    # -- surface relative humidity rhsurf, and smr -----------------------
+    # -- ground moisture factor rhsurf, and smr --------------------------
+    # rhsurf é o fator de umidade do solo, Mg na TR-04-25 e beta em Lee e Pielke (1992): q_g = Mg·q_sat(Tg) + (1 − Mg)·q_af, em razão de
+    # mistura, e o fluxo fica Mg·(q_af − q_sat) (TR-04-25, eqs. 36 e 40). O Fortran já somava aqui (1 − beta)·e_a/e_sat, uma razão de
+    # pressões que depois multiplicava a razão de mistura: o solo sem água evaporava.
     node_top = state.node_type[nnodes]
     if state.hm > EPS or node_top in ("SN", "WA"):
         rhsurf = 1.0
@@ -618,7 +621,7 @@ def surfenergy(
             1.0,
             2.5e-1 * (1.0 - math.cos(PI * state.soil_moist[nnodes] / state.nsoilp[nnodes, 9])) ** 2.0,
         )
-        rhsurf = beta + (1.0 - beta) * vpressa / vpsatgr
+        rhsurf = beta
         smr = state.soil_moist[nnodes] / state.nsoilp[nnodes, 9]
     if state.vegl_type == 8:
         rhsurf = smr
@@ -696,7 +699,7 @@ def surfenergy(
     # -- latent heat of evaporation / sublimation ------------------------
     state.meltfl = "m"
     lh = _LHEVAP_INTERCEPT - _LHEVAP_SLOPE * (dmet[D.TAIR_K] - TREF)  # J/kg
-    if vpressa <= VPSAT0 and rhsurf * vpsatgr <= VPSAT0:
+    if vpressa <= VPSAT0 and rhsurf * vpsatgr + (1.0 - rhsurf) * vpressa <= VPSAT0:  # pressão de vapor na superfície
         if state.uaf < 0.5 and state.tmelt[iw] < TREF:
             state.meltfl = "s"
             lh = LHSUB
@@ -732,7 +735,7 @@ def surfenergy(
     lheatg = ldragcoeff * lh * state.uaf * rhoag
     lheatg = _round10(lheatg)
     # E3: em m/s de água líquida, negativo quando evapora (o Fortran dividia pela densidade do vapor).
-    por_lheatg = (mixraf - rhsurf * mixrgrs) / (dense(TREF, 0.0, Phase.WATER) * lh)
+    por_lheatg = rhsurf * (mixraf - mixrgrs) / (dense(TREF, 0.0, Phase.WATER) * lh)
     evapcm = _round20(lheatg * por_lheatg)
     # Sem água para tanto, a evaporação cai para a que há (CLM5, eqs. 2.5.142 e 2.5.143), e o calor latente e a derivada dele, na
     # mesma razão: a água e a energia continuam as mesmas. O calor que sobra fica no balanço da superfície.

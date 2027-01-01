@@ -42,7 +42,7 @@ Com o sinal antigo do calor latente (no código do PR #15), o teste falha: 23/09
 
 ## `testar_solucoes_conhecidas.py`: soluções conhecidas
 
-Cinquenta e um casos, cada um com alguns segundos a meio minuto. A docstring do script (casos 1 a 21) e a de cada função (22 a 48 e 63 a 65) descrevem o caso e seu limite:
+Cinquenta e cinco casos, cada um com alguns segundos a meio minuto. A docstring do script (casos 1 a 21) e a de cada função (22 a 48, 63 a 65 e 68 a 71) descrevem o caso e seu limite:
 1. degrau de fluxo num meio semi-infinito (erfc);
 2. estado estacionário linear;
 3. avanço da frente de congelamento (Stefan);
@@ -93,7 +93,8 @@ Cinquenta e um casos, cada um com alguns segundos a meio minuto. A docstring do 
 65. a chuva em areia sobre silte não some nem esquenta o solo, mesmo nos subpassos que não convergem;
 68. no solo quase seco, a evaporação e o latente param na umidade residual, sem criar água (66 e 67 são do PR da malha);
 69. o mesmo com o nó de cima seco e congelado: conta o gelo e o líquido;
-70. nesse solo seco e congelado, a entalpia da coluna cai o que o topo perde.
+70. nesse solo seco e congelado, a entalpia da coluna cai o que o topo perde;
+71. o solo sem água não evapora, nu ou sob grama, e com água o fluxo é beta·(q_af − q_sat) (Lee e Pielke, 1992, eqs. 3, 5 e 7; TR-04-25, eqs. 36 e 40).
 
 Os casos 1 e 2 trocam em memória `th_param`, `flow_param`, `soil_moisture`, `surfenergy` e o
 fluxo do fundo, para isolar a condução. Os casos 6, 13, 15 a 18 e 20 são FALHAS
